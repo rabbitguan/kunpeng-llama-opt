@@ -257,10 +257,8 @@ inline int8x16x4_t paired_lookup(const uint8_t * weights, const int8_t * lut) {
 
 inline void neon16_row(int k, const uint8_t * weights, const float16_t * scales, const row & input, int block_begin, int block_end) {
     for (int pair = block_begin / 2; pair < (block_end + 1) / 2; ++pair) {
-        float16x8_t partial[4][2];
-        for (int plane = 0; plane < 4; ++plane) {
-            partial[plane][0] = partial[plane][1] = vdupq_n_f16(0);
-        }
+        float16x8_t p00 = vdupq_n_f16(0), p10 = vdupq_n_f16(0), p20 = vdupq_n_f16(0), p30 = vdupq_n_f16(0);
+        float16x8_t p01 = vdupq_n_f16(0), p11 = vdupq_n_f16(0), p21 = vdupq_n_f16(0), p31 = vdupq_n_f16(0);
         for (int group = 0; group < k / 32; ++group) {
             const size_t index = size_t(pair) * (k / 32) + group;
             const uint8_t * w = weights + index * 256;
@@ -294,19 +292,18 @@ inline void neon16_row(int k, const uint8_t * weights, const float16_t * scales,
                 }
             }
             const float16x8_t lut_scale = vdupq_n_f16(input.scales[group]), bias = vdupq_n_f16(input.biases[group]);
-            GGML_TMAC_UNROLL_ROWS
-            for (int half = 0; half < 2; ++half) {
-                const float16x8_t scale = vld1q_f16(scales + index * 16 + half * 8);
-                const float16x8_t v0 = vcvtq_f16_s16(sums[0][half]) * lut_scale + bias;
-                const float16x8_t v1 = vcvtq_f16_s16(sums[1][half]) * lut_scale;
-                const float16x8_t v2 = vcvtq_f16_s16(sums[2][half]) * lut_scale;
-                const float16x8_t v3 = vcvtq_f16_s16(sums[3][half]) * lut_scale;
-                partial[0][half] = partial[0][half] + v0 * scale;
-                partial[1][half] = partial[1][half] + v1 * scale;
-                partial[2][half] = partial[2][half] + v2 * scale;
-                partial[3][half] = partial[3][half] + v3 * scale;
-            }
+            const float16x8_t scale0 = vld1q_f16(scales + index * 16), scale1 = vld1q_f16(scales + index * 16 + 8);
+            p00 = p00 + (vcvtq_f16_s16(sums[0][0]) * lut_scale + bias) * scale0;
+            p10 = p10 + (vcvtq_f16_s16(sums[1][0]) * lut_scale) * scale0;
+            p20 = p20 + (vcvtq_f16_s16(sums[2][0]) * lut_scale) * scale0;
+            p30 = p30 + (vcvtq_f16_s16(sums[3][0]) * lut_scale) * scale0;
+            p01 = p01 + (vcvtq_f16_s16(sums[0][1]) * lut_scale + bias) * scale1;
+            p11 = p11 + (vcvtq_f16_s16(sums[1][1]) * lut_scale) * scale1;
+            p21 = p21 + (vcvtq_f16_s16(sums[2][1]) * lut_scale) * scale1;
+            p31 = p31 + (vcvtq_f16_s16(sums[3][1]) * lut_scale) * scale1;
         }
+        // GCC 10 writes array accumulators to the stack after every group.
+        const float16x8_t partial[4][2] = {{p00, p01}, {p10, p11}, {p20, p21}, {p30, p31}};
         for (int block = pair * 2; block < pair * 2 + 2; ++block) {
             if (block < block_begin || block >= block_end) continue;
             const int half = block % 2;
