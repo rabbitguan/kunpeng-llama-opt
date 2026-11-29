@@ -758,12 +758,28 @@ class LatestTest(unittest.TestCase):
                     "tmac: compute tensor=b threads=32 kernel_N=1 consumer=fused neon_outputs=16\n")
             log.write_text(good)
             self.assertEqual(latest.neon16_dispatch(log, 32), ["a", "b"])
+            with self.assertRaisesRegex(ValueError, "every tensor"):
+                latest.neon16_dispatch(log, 32, contiguous=True)
+            log.write_text(good.replace("neon_outputs=16", "neon_outputs=16 tile_schedule=contiguous"))
+            self.assertEqual(latest.neon16_dispatch(log, 32, contiguous=True), ["a", "b"])
             for text in (good.replace("tensor=b layout=sve256_pair_k_v1", "tensor=b"),
                          good.replace("tensor=b threads=32 kernel_N=1 consumer=fused neon_outputs=16", "tensor=b threads=32 kernel_N=1 consumer=fused"),
                          good.replace("consumer=fused", "consumer=generated")):
                 log.write_text(text)
                 with self.assertRaises(ValueError):
                     latest.neon16_dispatch(log, 32)
+
+    def test_contiguous_tiles_change_only_paired_task_assignment(self):
+        source = latest.paired_backend_source((ROOT / "ggml/src/ggml-cpu/tmac/tmac.cpp").read_text(), "neon16")
+        modified = latest.contiguous_backend_source(source)
+        start = source.index("            for (int64_t task = params->ith; task < int64_t(row_blocks)")
+        end = source.index("\n", start) + 1
+        new_end = modified.index("\n", modified.index("            for (int64_t task = first_task")) + 1
+        self.assertEqual(source[:start], modified[:start])
+        self.assertEqual(source[end:].replace("neon_outputs=16\\n", "neon_outputs=16 tile_schedule=contiguous\\n"), modified[new_end:])
+        for invalid in (source.replace("task += params->nth", "++task"), source.replace("neon_outputs=16", "neon_outputs=8")):
+            with self.assertRaisesRegex(ValueError, "task loop"):
+                latest.contiguous_backend_source(invalid)
 
     def test_paired_model_pipeline_keeps_all_logits_gates_and_archives_override(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -796,7 +812,7 @@ class LatestTest(unittest.TestCase):
                 "model_sha256": latest.digest(model), "tuning": "disabled_official_fallback",
                 "generated_sha256": {name: latest.digest(generated / name) for name in ("kernels.cc", "kernels.h", "kcfg.ini")}}))
             commands = []
-            paired, bad_logits = False, False
+            paired, contiguous, bad_logits = False, False, False
 
             def fake_run(command, log, *, cwd=None, env=None, output=None):
                 values = list(map(str, command))
@@ -823,6 +839,8 @@ class LatestTest(unittest.TestCase):
                     if tmac:
                         threads = values[values.index("-t") + 1] if "-t" in values else "32"
                         marker = " neon_outputs=16" if paired else ""
+                        if contiguous:
+                            marker += " tile_schedule=contiguous"
                         layout = "sve256_pair_k_v1" if paired else "output_block_k_v1"
                         log.write_text("".join(f"tmac: packed tensor={name} layout={layout}\ntmac: compute tensor={name} threads={threads} kernel_N=1 consumer=fused{marker}\n" for name in ("a", "b")))
                 if is_logits:
@@ -839,10 +857,12 @@ class LatestTest(unittest.TestCase):
                     else:
                         output.write_text('{"status":"pass"}\n')
 
-            for paired, bad_logits in ((False, False), (True, False), (True, True)):
-                out = root / f"run-{paired}-{bad_logits}"
+            for paired, contiguous, bad_logits in ((False, False, False), (True, False, False), (True, False, True), (True, True, False), (True, True, True)):
+                out = root / f"run-{paired}-{contiguous}-{bad_logits}"
                 argv = ["test", "--baseline", str(baseline), "--tmac-baseline", str(historical), "--out", str(out),
                         "--fused", "--threads", "32", "--cases", "tg128", "tg128_d1024"] + (["--neon16"] if paired else [])
+                if contiguous:
+                    argv.append("--contiguous-tiles")
                 commands.clear()
                 with mock.patch.object(sys, "argv", argv), mock.patch.object(latest.platform, "system", return_value="Linux"), \
                         mock.patch.object(latest.platform, "machine", return_value="aarch64"), \
@@ -857,6 +877,7 @@ class LatestTest(unittest.TestCase):
                 self.assertEqual(len(benchmarks), 0 if bad_logits else 4)
                 result = json.loads((out / "manifest.json").read_text())
                 self.assertEqual(result["neon16_consumer"], paired)
+                self.assertEqual(result["tile_schedule"], "contiguous" if contiguous else "cyclic")
                 self.assertEqual(result["row_pair_weight_sharing"], not paired)
                 self.assertEqual(result["benchmark_scope"], "subset")
                 configured = [c for c in commands if c[:2] == ["cmake", "-S"]]
@@ -868,6 +889,7 @@ class LatestTest(unittest.TestCase):
                     if paired:
                         self.assertTrue({"neon16-backend.cpp", "neon16-backend.patch", "fused.h"}.issubset(names))
                         self.assertEqual(result["neon16_backend_sha256"], latest.digest(out / "neon16-backend.cpp"))
+                        self.assertEqual("tile_schedule=contiguous" in (out / "neon16-backend.cpp").read_text(), contiguous)
 
 
 if __name__ == "__main__":

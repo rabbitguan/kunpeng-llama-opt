@@ -62,13 +62,15 @@ def dispatch(log, threads=None):
     return sorted(computed)
 
 
-def neon16_dispatch(log, threads=None):
+def neon16_dispatch(log, threads=None, contiguous=False):
     coverage = dispatch(log, threads)
     for line in re.findall(r"tmac: (?:packed|compute) tensor=[^\n]+", log.read_text(errors="replace")):
         if line.startswith("tmac: packed"):
             valid = "layout=sve256_pair_k_v1" in line
         else:
             valid = bool(re.search(r"\bconsumer=fused\b", line) and re.search(r"\bneon_outputs=16\b", line))
+            if contiguous:
+                valid = valid and bool(re.search(r"\btile_schedule=contiguous\b", line))
         if not valid:
             raise ValueError(f"Paired NEON did not cover every tensor in {log}")
     return coverage
@@ -84,6 +86,18 @@ def paired_backend_source(source, consumer):
     return source.replace(call, f"ggml_tmac::fused_{consumer}(").replace(pack_call, "ggml_tmac::pack_sve256(").replace(
         marker, f"consumer=%s tile_parts=%d {detail}\\n").replace(
         packing, "tmac: packed tensor=%s K=%lld M=%lld tiles=%d layout=sve256_pair_k_v1\\n")
+
+
+def contiguous_backend_source(source):
+    loop = "            for (int64_t task = params->ith; task < int64_t(row_blocks) * c.n_tile_num * tile_parts; task += params->nth) {\n"
+    marker = "neon_outputs=16\\n"
+    if source.count(loop) != 1 or source.count(marker) != 1:
+        raise ValueError("Unrecognized paired T-MAC task loop")
+    replacement = ("            const int64_t tasks = int64_t(row_blocks) * c.n_tile_num * tile_parts;\n"
+                   "            const int64_t first_task = tasks * params->ith / params->nth;\n"
+                   "            const int64_t last_task = tasks * (params->ith + 1) / params->nth;\n"
+                   "            for (int64_t task = first_task; task < last_task; ++task) {\n")
+    return source.replace(loop, replacement).replace(marker, "neon_outputs=16 tile_schedule=contiguous\\n")
 
 
 def compare_logits(reference, actual):
@@ -238,9 +252,12 @@ def execute(args):
     scope = "full" if profile["threads"] == frozen["profile"]["threads"] and profile["cases"] == frozen["profile"]["cases"] else "subset"
     fused = getattr(args, "fused", False)
     neon16 = getattr(args, "neon16", False)
+    contiguous = getattr(args, "contiguous_tiles", False)
     if neon16 and (not fused or any(case not in ("tg128", "tg128_d1024") for case in profile["cases"])):
         raise ValueError("Paired NEON model testing requires --fused and explicit decode-only --cases")
-    check_dispatch = neon16_dispatch if neon16 else dispatch
+    if contiguous and not neon16:
+        raise ValueError("Contiguous tile testing requires --neon16")
+    check_dispatch = (lambda log, threads=None: neon16_dispatch(log, threads, contiguous)) if neon16 else dispatch
     print(f"Benchmark scope: {scope}; threads={profile['threads']}; cases={list(profile['cases'])}. All correctness gates remain enabled.", flush=True)
     if profile["hostname"] != frozen["profile"]["hostname"]:
         print(f"Host changed: {frozen['profile']['hostname']} -> {profile['hostname']}. Both variants will be remeasured; historical throughput is not used.", flush=True)
@@ -287,6 +304,7 @@ def execute(args):
                 "fused_consumer": fused, "fused_header_sha256": digest(ROOT / "ggml/src/ggml-cpu/tmac/fused.h") if fused else None,
                 "fused_layout": "sve256_pair_k_v1" if neon16 else "output_block_k_v1" if fused else None,
                 "neon16_consumer": neon16, "neon16_backend_sha256": None,
+                "tile_schedule": "contiguous" if contiguous else "cyclic",
                 "row_pair_weight_sharing": fused and not neon16,
                 "numa_node_override": getattr(args, "numa_node", None),
                 "limitations": (["fused consumer supports the BM=256,simd_in=16,simd_out=8,kfactor=8 layout; others use N=1 generated kernels"] if fused else ["N=1 generated kernels also process prefill"]) + ["raw and packed weights both resident", "fixed-token smoke is not perplexity evaluation"]}
@@ -313,6 +331,8 @@ def execute(args):
     if neon16:
         original = (trees["tmac"] / "ggml/src/ggml-cpu/tmac/tmac.cpp").read_text()
         modified = paired_backend_source(original, "neon16")
+        if contiguous:
+            modified = contiguous_backend_source(modified)
         override = out / "neon16-backend.cpp"
         override.write_text(modified)
         shutil.copy2(trees["tmac"] / "ggml/src/ggml-cpu/tmac/fused.h", out / "fused.h")
@@ -434,11 +454,14 @@ def main():
     parser.add_argument("--numa-node", type=int, help="bind both variants' CPUs and memory to this NUMA node")
     parser.add_argument("--fused", action="store_true", help="use the fused one/two-row T-MAC consumer after its bitwise correctness gate")
     parser.add_argument("--neon16", action="store_true", help="experimentally use paired NEON on the shared layout; requires --fused and explicit decode-only --cases")
+    parser.add_argument("--contiguous-tiles", action="store_true", help="assign a contiguous tile range to each worker; requires --neon16")
     parser.add_argument("--threads", nargs="+", type=int, choices=(1, 16, 32), help="benchmark only these thread counts; correctness still covers all three")
     parser.add_argument("--cases", nargs="+", choices=tuple(CASES), help="benchmark only these baseline cases; correctness gates remain enabled")
     args = parser.parse_args()
     if args.neon16 and (not args.fused or not args.cases or any(case not in ("tg128", "tg128_d1024") for case in args.cases)):
         parser.error("--neon16 requires --fused and explicit decode-only --cases")
+    if args.contiguous_tiles and not args.neon16:
+        parser.error("--contiguous-tiles requires --neon16")
     args.baseline, args.tmac_baseline, args.out = (path.resolve() for path in (args.baseline, args.tmac_baseline, args.out))
     if args.out.exists() or args.jobs < 1:
         parser.error("--out must be new and --jobs must be positive")
