@@ -94,6 +94,13 @@ static void check(int k, int mode, std::mt19937 & random, bool sve256) {
     for (int i = 0; i < 8; ++i) {
         if (wide_scales[i] != 91 || wide_scales[scales.size() + 8 + i] != 91) throw std::runtime_error("SVE scale packing overwrote canaries");
     }
+    for (auto & values : outputs) std::fill(values.begin(), values.end(), 91);
+    ggml_tmac::fused_neon16(k, wide.data() + 64, wide_scales.data() + 8, input);
+    for (int r = 0; r < Rows; ++r) {
+        if (std::memcmp(outputs[r].data(), full[r].data(), full[r].size() * sizeof(float))) {
+            throw std::runtime_error("paired NEON changed output bytes or canaries");
+        }
+    }
 #if defined(__ARM_FEATURE_SVE)
     if (sve256) {
         for (auto & values : outputs) std::fill(values.begin(), values.end(), 91);
@@ -177,10 +184,12 @@ static void check(int k, int mode, std::mt19937 & random, bool sve256) {
     const int boundaries[] = {0, 1, 3, 7, 8};
     for (int part = 0; part < 4; ++part) {
         const int begin = boundaries[part], end = boundaries[part + 1];
-        for (int variant : {0, 1, 2, 3, 4}) {
+        for (int variant : {0, 1, 2, 3, 4, 5}) {
             if (variant == 4 && !sve256) continue;
             for (auto & values : outputs) std::fill(values.begin(), values.end(), 91);
-            if (variant == 4) {
+            if (variant == 5) {
+                ggml_tmac::fused_neon16(k, wide.data() + 64, wide_scales.data() + 8, input, begin, end);
+            } else if (variant == 4) {
 #if defined(__ARM_FEATURE_SVE)
                 ggml_tmac::fused_sve256(k, wide.data() + 64, wide_scales.data() + 8, input, begin, end);
 #endif

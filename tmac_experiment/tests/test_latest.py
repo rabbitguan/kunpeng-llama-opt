@@ -290,7 +290,7 @@ class LatestTest(unittest.TestCase):
                 counts = (1,) if stream else (1, 7, 32)
                 if len(command) > index + 2:
                     Path(command[index + 2]).write_bytes(bytes(m * sum(counts) * 4))
-                factor = {"prefetched": 0.9, "kblocked": 0.8, "kpacked": 0.7, "sve256": 0.6}.get(output.name.split("-", 1)[0], 1.0)
+                factor = {"prefetched": 0.9, "kblocked": 0.8, "kpacked": 0.7, "sve256": 0.6, "neon16": 0.5}.get(output.name.split("-", 1)[0], 1.0)
                 records = [{"rows": count, "threads": threads, "K": k, "M": m, "status": "pass",
                             "weight_mode": mode, "weight_copies": copies if mode == "stream" else 1,
                             "allocated_weight_copies": copies, "weight_working_set_bytes": weight_bytes * (copies if mode == "stream" else 1),
@@ -298,7 +298,7 @@ class LatestTest(unittest.TestCase):
                             "median_graph_us": (20.0 if mode == "stream" else 10.0) * factor} for count in counts for mode in (("hot", "stream") if stream else ("hot",))]
                 output.write_text("\n".join(json.dumps(row) for row in records))
                 log.write_text(f"tmac: packed tensor=w\ntmac: compute tensor=w threads={threads} kernel_N=1\n")
-                if output.name.startswith(("fused-", "prefetched-", "kblocked-", "kpacked-", "sve256-")):
+                if output.name.startswith(("fused-", "prefetched-", "kblocked-", "kpacked-", "sve256-", "neon16-")):
                     with log.open("a") as log_stream:
                         marker = f" prefetch_groups={args.prefetch_groups}" if output.name.startswith("prefetched-") else ""
                         if output.name.startswith(("kblocked-", "kpacked-")):
@@ -308,6 +308,9 @@ class LatestTest(unittest.TestCase):
                             log_stream.write("tmac: packed tensor=w layout=k_chunk_output_block_v1\n")
                         if output.name.startswith("sve256-"):
                             marker = " sve_bytes=32"
+                            log_stream.write("tmac: packed tensor=w layout=sve256_pair_k_v1\n")
+                        if output.name.startswith("neon16-"):
+                            marker = " neon_outputs=16"
                             log_stream.write("tmac: packed tensor=w layout=sve256_pair_k_v1\n")
                         log_stream.write(f"tmac: compute tensor=w rows=1 threads={threads} kernel_N=1 tiles=64 consumer=fused{marker}\n")
                         log_stream.write(f"tmac: compute tensor=w rows=7 threads={threads} kernel_N=2 tiles=64 consumer=fused\n")
@@ -366,6 +369,24 @@ class LatestTest(unittest.TestCase):
                 args.sve256 = True
                 args.out = root / "sve256-profiled"
                 diagnose.execute(args)
+                args.neon16 = True
+                args.out = root / "neon16-profiled"
+                diagnose.execute(args)
+            paired = json.loads((args.out / "diagnosis.json").read_text())
+            self.assertTrue(paired["sve256"])
+            self.assertTrue(paired["neon16"])
+            self.assertTrue(paired["neon16_outputs_bitwise_equal"])
+            self.assertTrue(paired["profiled_outputs_bitwise_equal"])
+            self.assertEqual(paired["neon16_layout"], paired["sve256_layout"])
+            paired_rows = json.loads((args.out / "neon16-comparison.json").read_text())
+            self.assertEqual(len(paired_rows), 3)
+            self.assertTrue(all(row["fused_over_candidate"] == 2 for row in paired_rows))
+            self.assertTrue((args.out / "hot-neon16-comparison.json").exists())
+            self.assertTrue((args.out / "neon16-compile_commands.json").exists())
+            self.assertIn("ggml_tmac::fused_neon16(", (args.out / "profiled-backend.cpp").read_text())
+            self.assertIn("ggml_tmac::fused_sve256(", (args.out / "sve256-backend.cpp").read_text())
+            self.assertTrue(json.loads((args.out / "stage-profile.json").read_text())["neon16"])
+            args.out = root / "sve256-profiled"
             sve = json.loads((args.out / "diagnosis.json").read_text())
             self.assertTrue(sve["sve256"])
             self.assertTrue(sve["sve256_outputs_bitwise_equal"])
@@ -475,7 +496,7 @@ class LatestTest(unittest.TestCase):
             self.assertEqual(metadata["execution_profile"]["hostname"], "cnkunpengb04")
             self.assertEqual(metadata["execution_profile"]["cpus"], list(range(64, 128, 2)))
             measurements = [command for command in commands if command[0] == "numactl" and any(str(value).startswith("--bench-") for value in command)]
-            self.assertEqual(len(measurements), 96)
+            self.assertEqual(len(measurements), 114)
             for position, command in enumerate(measurements):
                 index = next(i for i, value in enumerate(command) if str(value).startswith("--bench-"))
                 first = 64 if position < 6 else 128
@@ -513,13 +534,16 @@ class LatestTest(unittest.TestCase):
 
     def test_sve_source_override_requires_both_packing_and_consumer(self):
         source = (ROOT / "ggml/src/ggml-cpu/tmac/tmac.cpp").read_text()
-        modified = diagnose.sve256_backend_source(source)
-        self.assertEqual(modified.count("ggml_tmac::fused_sve256("), 4)
-        self.assertEqual(modified.count("ggml_tmac::pack_sve256("), 1)
-        self.assertIn("layout=sve256_pair_k_v1", modified)
+        for consumer in ("sve256", "neon16"):
+            modified = diagnose.paired_backend_source(source, consumer)
+            self.assertEqual(modified.count(f"ggml_tmac::fused_{consumer}("), 4)
+            self.assertEqual(modified.count("ggml_tmac::pack_sve256("), 1)
+            self.assertIn("layout=sve256_pair_k_v1", modified)
         for old in (source.replace("ggml_tmac::pack(", "unknown_pack("), LEGACY_BACKEND):
             with self.assertRaises(ValueError):
-                diagnose.sve256_backend_source(old)
+                diagnose.paired_backend_source(old, "sve256")
+        with self.assertRaises(ValueError):
+            diagnose.paired_backend_source(source, "unknown")
 
     def test_diagnostic_ratio_uses_durations_in_the_correct_direction(self):
         rows = [{"variant": variant, "rows": count, "threads": threads, "median_graph_us": value}
