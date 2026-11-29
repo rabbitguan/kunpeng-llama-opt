@@ -62,6 +62,30 @@ def dispatch(log, threads=None):
     return sorted(computed)
 
 
+def neon16_dispatch(log, threads=None):
+    coverage = dispatch(log, threads)
+    for line in re.findall(r"tmac: (?:packed|compute) tensor=[^\n]+", log.read_text(errors="replace")):
+        if line.startswith("tmac: packed"):
+            valid = "layout=sve256_pair_k_v1" in line
+        else:
+            valid = bool(re.search(r"\bconsumer=fused\b", line) and re.search(r"\bneon_outputs=16\b", line))
+        if not valid:
+            raise ValueError(f"Paired NEON did not cover every tensor in {log}")
+    return coverage
+
+
+def paired_backend_source(source, consumer):
+    call, pack_call = "ggml_tmac::fused(", "ggml_tmac::pack("
+    marker = "consumer=%s tile_parts=%d\\n"
+    packing = "tmac: packed tensor=%s K=%lld M=%lld tiles=%d\\n"
+    if consumer not in ("sve256", "neon16") or source.count(call) != 4 or any(source.count(anchor) != 1 for anchor in (pack_call, marker, packing)):
+        raise ValueError("Unrecognized paired consumer source")
+    detail = "sve_bytes=32" if consumer == "sve256" else "neon_outputs=16"
+    return source.replace(call, f"ggml_tmac::fused_{consumer}(").replace(pack_call, "ggml_tmac::pack_sve256(").replace(
+        marker, f"consumer=%s tile_parts=%d {detail}\\n").replace(
+        packing, "tmac: packed tensor=%s K=%lld M=%lld tiles=%d layout=sve256_pair_k_v1\\n")
+
+
 def compare_logits(reference, actual):
     def read(path):
         data = path.read_bytes()
@@ -213,6 +237,10 @@ def execute(args):
     profile = select_benchmarks(profile, getattr(args, "threads", None), getattr(args, "cases", None))
     scope = "full" if profile["threads"] == frozen["profile"]["threads"] and profile["cases"] == frozen["profile"]["cases"] else "subset"
     fused = getattr(args, "fused", False)
+    neon16 = getattr(args, "neon16", False)
+    if neon16 and (not fused or any(case not in ("tg128", "tg128_d1024") for case in profile["cases"])):
+        raise ValueError("Paired NEON model testing requires --fused and explicit decode-only --cases")
+    check_dispatch = neon16_dispatch if neon16 else dispatch
     print(f"Benchmark scope: {scope}; threads={profile['threads']}; cases={list(profile['cases'])}. All correctness gates remain enabled.", flush=True)
     if profile["hostname"] != frozen["profile"]["hostname"]:
         print(f"Host changed: {frozen['profile']['hostname']} -> {profile['hostname']}. Both variants will be remeasured; historical throughput is not used.", flush=True)
@@ -257,7 +285,9 @@ def execute(args):
                 "tmac_baseline": str(args.tmac_baseline), "kernel_N": [1, 2] if fused else 1, "tuning": False,
                 "patch_sha256": digest(PATCH), "generated_sha256": historical["generated_sha256"],
                 "fused_consumer": fused, "fused_header_sha256": digest(ROOT / "ggml/src/ggml-cpu/tmac/fused.h") if fused else None,
-                "fused_layout": "output_block_k_v1" if fused else None,
+                "fused_layout": "sve256_pair_k_v1" if neon16 else "output_block_k_v1" if fused else None,
+                "neon16_consumer": neon16, "neon16_backend_sha256": None,
+                "row_pair_weight_sharing": fused and not neon16,
                 "numa_node_override": getattr(args, "numa_node", None),
                 "limitations": (["fused consumer supports the BM=256,simd_in=16,simd_out=8,kfactor=8 layout; others use N=1 generated kernels"] if fused else ["N=1 generated kernels also process prefill"]) + ["raw and packed weights both resident", "fixed-token smoke is not perplexity evaluation"]}
     selector_patch = args.baseline / "q4-4x4.patch" if frozen.get("upstream_selector_modified") else None
@@ -279,6 +309,18 @@ def execute(args):
             run(["git", "apply", PATCH], log, cwd=tree, env=env)
         trees[variant] = tree
     archive.unlink()
+    override = None
+    if neon16:
+        original = (trees["tmac"] / "ggml/src/ggml-cpu/tmac/tmac.cpp").read_text()
+        modified = paired_backend_source(original, "neon16")
+        override = out / "neon16-backend.cpp"
+        override.write_text(modified)
+        shutil.copy2(trees["tmac"] / "ggml/src/ggml-cpu/tmac/fused.h", out / "fused.h")
+        (out / "neon16-backend.patch").write_text("".join(difflib.unified_diff(
+            original.splitlines(keepends=True), modified.splitlines(keepends=True), fromfile="original/tmac.cpp", tofile="neon16/tmac.cpp")))
+        manifest.update(neon16_backend_sha256=digest(override), fused_header_sha256=digest(out / "fused.h"))
+        manifest["limitations"].append("paired NEON processes row-pair descriptors sequentially; throughput scope is decode-only")
+        write(out / "manifest.json", manifest)
     prefix = out / "tmac-prefix"
     (prefix / "include/t-mac").mkdir(parents=True)
     (prefix / "lib/cmake/t-mac").mkdir(parents=True)
@@ -309,6 +351,8 @@ def execute(args):
         flags += ["-DGGML_NATIVE=OFF", f"-DGGML_CPU_ARM_ARCH={profile['arm_arch']}"] if profile.get("arm_arch") else ["-DGGML_NATIVE=ON"]
         flags += [f"-DLLAMA_SOURCE={tree}", f"-DGGML_TMAC={'ON' if variant == 'tmac' else 'OFF'}", *tmac_package_flags(prefix)]
         flags += [f"-DTMAC_FUSED={'ON' if fused and variant == 'tmac' else 'OFF'}"]
+        if override is not None and variant == "tmac":
+            flags.append(f"-DTMAC_DIAGNOSTIC_BACKEND_SOURCE={override}")
         run(["cmake", "-S", ROOT / "tmac_experiment/latest", "-B", build, *flags], log, env=env)
         binaries[variant] = build
     manifest["compiled_half_storage"] = compiled_half_storage(binaries["tmac"] / "CMakeCache.txt")
@@ -327,16 +371,16 @@ def execute(args):
             raise ValueError("Fused consumer correctness gate failed")
     print("Checking operator correctness", flush=True)
     run([*affinity(32), binaries["tmac"] / "tmac-latest-check"], out / "operator.log", env=env, output=out / "operator.jsonl")
-    dispatch(out / "operator.log")
+    check_dispatch(out / "operator.log")
     if fused:
         print("Checking the 1024-output operator at 32 threads", flush=True)
         run([*affinity(32), binaries["tmac"] / "tmac-latest-check", "--bench-tmac", "32", out / "small-operator.bin", "1024"],
             out / "small-operator.log", env=env, output=out / "small-operator.jsonl")
-        dispatch(out / "small-operator.log", 32)
+        check_dispatch(out / "small-operator.log", 32)
     for variant, build in binaries.items():
         print(f"Checking model logits: {variant}; log: {out / (variant + '-logits.log')}", flush=True)
         run([*affinity(32), build / "tmac-latest-logits", model, out / (variant + "-logits.bin")], out / (variant + "-logits.log"), env=env)
-    coverage = dispatch(out / "tmac-logits.log")
+    coverage = check_dispatch(out / "tmac-logits.log")
     correctness = compare_logits(out / "native-logits.bin", out / "tmac-logits.bin")
     write(out / "correctness.json", correctness)
     if any(row["status"] != "pass" for row in correctness):
@@ -353,7 +397,7 @@ def execute(args):
                            "-b", profile["batch"], "-ub", profile["ubatch"], "-t", threads, "-lm", "mmap",
                            "-p", pp, "-n", tg, "-d", depth, "-r", profile["reps"], "-o", "json", "-v"]
                 run(command, out / (name + ".log"), env=env, output=out / (name + ".json"))
-                if variant == "tmac" and dispatch(out / (name + ".log"), threads) != coverage:
+                if variant == "tmac" and check_dispatch(out / (name + ".log"), threads) != coverage:
                     raise ValueError("T-MAC tensor coverage changed")
                 records = json.loads((out / (name + ".json")).read_text())
                 if len(records) != 1 or tuple(records[0][key] for key in ("n_threads", "n_prompt", "n_gen", "n_depth")) != (threads, pp, tg, depth):
@@ -389,9 +433,12 @@ def main():
     parser.add_argument("--allow-host-change", action="store_true", help="remeasure both variants on this host using 32 allowed physical cores from the saved NUMA node")
     parser.add_argument("--numa-node", type=int, help="bind both variants' CPUs and memory to this NUMA node")
     parser.add_argument("--fused", action="store_true", help="use the fused one/two-row T-MAC consumer after its bitwise correctness gate")
+    parser.add_argument("--neon16", action="store_true", help="experimentally use paired NEON on the shared layout; requires --fused and explicit decode-only --cases")
     parser.add_argument("--threads", nargs="+", type=int, choices=(1, 16, 32), help="benchmark only these thread counts; correctness still covers all three")
     parser.add_argument("--cases", nargs="+", choices=tuple(CASES), help="benchmark only these baseline cases; correctness gates remain enabled")
     args = parser.parse_args()
+    if args.neon16 and (not args.fused or not args.cases or any(case not in ("tg128", "tg128_d1024") for case in args.cases)):
+        parser.error("--neon16 requires --fused and explicit decode-only --cases")
     args.baseline, args.tmac_baseline, args.out = (path.resolve() for path in (args.baseline, args.tmac_baseline, args.out))
     if args.out.exists() or args.jobs < 1:
         parser.error("--out must be new and --jobs must be positive")
@@ -421,7 +468,7 @@ def main():
     finally:
         if args.out.exists():
             with tarfile.open(args.out / "logs.tar.gz", "w:gz") as archive:
-                paths = [path for path in args.out.iterdir() if path.suffix in (".log", ".json", ".jsonl", ".csv", ".bin")]
+                paths = [path for path in args.out.iterdir() if path.suffix in (".log", ".json", ".jsonl", ".csv", ".bin", ".cpp", ".h", ".patch")]
                 for build in (args.out / "native-build", args.out / "tmac-build"):
                     paths.extend(build.rglob("CMakeCache.txt"))
                     paths.extend(build.rglob("compile_commands.json"))
@@ -430,9 +477,6 @@ def main():
                 config_path = args.out / "tmac-prefix/lib/kcfg.ini"
                 if config_path.exists():
                     archive.add(config_path, arcname="kcfg.ini")
-                compatibility_patch = args.out / "neon-broadcast.patch"
-                if compatibility_patch.exists():
-                    archive.add(compatibility_patch, arcname=compatibility_patch.name)
                 archive.add(PATCH, arcname=PATCH.name)
             print(f"Logs archive: {args.out / 'logs.tar.gz'}")
     print(f"Results: {args.out}")

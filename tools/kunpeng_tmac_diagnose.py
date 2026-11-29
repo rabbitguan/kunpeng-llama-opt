@@ -148,16 +148,7 @@ def compare_k_layout_rows(rows, counts, groups):
             for row in compare_candidate_rows(rows, counts, "kpacked")]
 
 
-def paired_backend_source(source, consumer):
-    call, pack_call = "ggml_tmac::fused(", "ggml_tmac::pack("
-    marker = "consumer=%s tile_parts=%d\\n"
-    packing = "tmac: packed tensor=%s K=%lld M=%lld tiles=%d\\n"
-    if consumer not in ("sve256", "neon16") or source.count(call) != 4 or any(source.count(anchor) != 1 for anchor in (pack_call, marker, packing)):
-        raise ValueError("Unrecognized paired consumer source")
-    detail = "sve_bytes=32" if consumer == "sve256" else "neon_outputs=16"
-    return source.replace(call, f"ggml_tmac::fused_{consumer}(").replace(pack_call, "ggml_tmac::pack_sve256(").replace(
-        marker, f"consumer=%s tile_parts=%d {detail}\\n").replace(
-        packing, "tmac: packed tensor=%s K=%lld M=%lld tiles=%d layout=sve256_pair_k_v1\\n")
+paired_backend_source = latest.paired_backend_source
 
 
 def select_compilers(profile, clang_root):

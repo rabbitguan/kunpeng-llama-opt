@@ -10,6 +10,7 @@ import subprocess
 import platform
 import sys
 import tempfile
+import tarfile
 import unittest
 from unittest import mock
 
@@ -747,6 +748,126 @@ class LatestTest(unittest.TestCase):
         for threads, cases in (([], None), ([16, 16], None), ([8], None), (None, []), (None, ["tg128", "tg128"]), (None, ["unknown"])):
             with self.subTest(threads=threads, cases=cases), self.assertRaises(ValueError):
                 latest.select_benchmarks(profile, threads, cases)
+
+    def test_paired_model_dispatch_requires_every_tensor_marker(self):
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "model.log"
+            good = ("tmac: packed tensor=a layout=sve256_pair_k_v1\n"
+                    "tmac: packed tensor=b layout=sve256_pair_k_v1\n"
+                    "tmac: compute tensor=a threads=32 kernel_N=1 consumer=fused neon_outputs=16\n"
+                    "tmac: compute tensor=b threads=32 kernel_N=1 consumer=fused neon_outputs=16\n")
+            log.write_text(good)
+            self.assertEqual(latest.neon16_dispatch(log, 32), ["a", "b"])
+            for text in (good.replace("tensor=b layout=sve256_pair_k_v1", "tensor=b"),
+                         good.replace("tensor=b threads=32 kernel_N=1 consumer=fused neon_outputs=16", "tensor=b threads=32 kernel_N=1 consumer=fused"),
+                         good.replace("consumer=fused", "consumer=generated")):
+                log.write_text(text)
+                with self.assertRaises(ValueError):
+                    latest.neon16_dispatch(log, 32)
+
+    def test_paired_model_pipeline_keeps_all_logits_gates_and_archives_override(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            baseline, historical = root / "baseline", root / "historical"
+            baseline.mkdir()
+            generated = historical / "generated"
+            generated.mkdir(parents=True)
+            model = root / "model.gguf"
+            model.write_bytes(b"model fixture")
+            profile = {"hostname": "host", "node": 2, "cpus": list(range(128, 192, 2)), "model": str(model),
+                       "model_sha256": latest.digest(model), "threads": [1, 16, 32], "cases": {key: list(value) for key, value in latest.CASES.items()},
+                       "batch": 512, "ubatch": 512, "reps": 3, "flash_attn": "on",
+                       "toolchain": {"env": {}, "CMAKE_C_COMPILER": "gcc", "CMAKE_CXX_COMPILER": "g++",
+                                     "CMAKE_C_COMPILER_version": "compiler", "CMAKE_CXX_COMPILER_version": "compiler"}}
+            frozen = {"protocol": 1, "mode": "baseline", "commit": latest.PIN, "profile": profile,
+                      "source": str(root / "upstream"), "q4_kernel_requested": "4x4", "upstream_selector_modified": True}
+            (baseline / "manifest.json").write_text(json.dumps(frozen))
+            (baseline / "q4-4x4.patch").write_text("selector fixture")
+            expressions = ["((vs) * lut_s)", "((vs) * lut_s + lut_b)", "((cs) + zs * partial_sum)"] + [f"vec_c{i} * vec_s)" for i in range(4)]
+            (generated / "kernels.cc").write_text("typedef _Float16 half;\ninline int32_t tbl_g4_int8_float_update_impl(\n#ifdef __ARM_NEON\n" + "\n".join(expressions) + "\n#elif defined __AVX2__\n#endif\n")
+            (generated / "kernels.h").write_text("header fixture")
+            (generated / "kcfg.ini").write_text("\n".join(
+                f"[qgemm_lut_t1_int8_m{m * 4}_k{k}_n1_b4]\ngroup_size=32\nkfactor=8\nlut_scales_size={k // 32}\n"
+                for k, m in ((4096, 4096), (4096, 14336), (14336, 4096), (4096, 1024))))
+            header = historical / "install/include/t-mac/INIReader.h"
+            header.parent.mkdir(parents=True)
+            header.write_text("INI fixture")
+            (historical / "manifest.json").write_text(json.dumps({"status": "preliminary_pass", "opts": [],
+                "model_sha256": latest.digest(model), "tuning": "disabled_official_fallback",
+                "generated_sha256": {name: latest.digest(generated / name) for name in ("kernels.cc", "kernels.h", "kcfg.ini")}}))
+            commands = []
+            paired, bad_logits = False, False
+
+            def fake_run(command, log, *, cwd=None, env=None, output=None):
+                values = list(map(str, command))
+                commands.append(values)
+                log.parent.mkdir(parents=True, exist_ok=True)
+                log.write_text("command log\n")
+                if "archive" in values:
+                    Path(values[values.index("--output") + 1]).write_bytes(b"archive fixture")
+                if values[:2] == ["git", "apply"] and values[2] == str(latest.PATCH):
+                    assert cwd is not None
+                    target = cwd / "ggml/src/ggml-cpu/tmac"
+                    target.mkdir(parents=True)
+                    for name in ("tmac.cpp", "tmac.h", "fused.h"):
+                        shutil.copy2(ROOT / "ggml/src/ggml-cpu/tmac" / name, target / name)
+                if values[0] == "cmake":
+                    build = Path(values[values.index("-B") + 1] if "-B" in values else values[2])
+                    (build / "bin").mkdir(parents=True, exist_ok=True)
+                    (build / "CMakeCache.txt").write_text("TMAC_HAS_FLOAT16:INTERNAL=1\n")
+                    (build / "compile_commands.json").write_text("[]")
+                    (build / "bin/llama-bench").write_bytes(b"binary fixture")
+                is_logits = any(value.endswith("/tmac-latest-logits") for value in values)
+                if output is not None or is_logits:
+                    tmac = any("tmac-build" in value for value in values)
+                    if tmac:
+                        threads = values[values.index("-t") + 1] if "-t" in values else "32"
+                        marker = " neon_outputs=16" if paired else ""
+                        layout = "sve256_pair_k_v1" if paired else "output_block_k_v1"
+                        log.write_text("".join(f"tmac: packed tensor={name} layout={layout}\ntmac: compute tensor={name} threads={threads} kernel_N=1 consumer=fused{marker}\n" for name in ("a", "b")))
+                if is_logits:
+                    data = array.array("f", [1] * 9)
+                    if tmac and bad_logits:
+                        data[-1] = 3
+                    Path(values[-1]).write_bytes(struct.pack("=II", 0x544d4c47, 9) + data.tobytes())
+                elif output is not None:
+                    if output.name == "fused-check.json":
+                        output.write_text(json.dumps({"status": "pass", "cases": 50, "bitwise_equal": True}))
+                    elif "/bin/llama-bench" in " ".join(values):
+                        output.write_text(json.dumps([{"n_threads": 32, "n_prompt": 0, "n_gen": 128,
+                            "n_depth": int(values[values.index("-d") + 1]), "avg_ts": 10, "stddev_ts": 0.1}]))
+                    else:
+                        output.write_text('{"status":"pass"}\n')
+
+            for paired, bad_logits in ((False, False), (True, False), (True, True)):
+                out = root / f"run-{paired}-{bad_logits}"
+                argv = ["test", "--baseline", str(baseline), "--tmac-baseline", str(historical), "--out", str(out),
+                        "--fused", "--threads", "32", "--cases", "tg128", "tg128_d1024"] + (["--neon16"] if paired else [])
+                commands.clear()
+                with mock.patch.object(sys, "argv", argv), mock.patch.object(latest.platform, "system", return_value="Linux"), \
+                        mock.patch.object(latest.platform, "machine", return_value="aarch64"), \
+                        mock.patch.object(latest, "execution_profile", return_value=profile), \
+                        mock.patch.object(latest.subprocess, "check_output", return_value="compiler\n"), \
+                        mock.patch.object(latest, "run", side_effect=fake_run), mock.patch("builtins.print"):
+                    self.assertEqual(latest.main(), 1 if bad_logits else 0)
+                gates = json.loads((out / "correctness.json").read_text())
+                self.assertEqual(len(gates), 9)
+                self.assertEqual({row["threads"] for row in gates}, {1, 16, 32})
+                benchmarks = [c for c in commands if any(value.endswith("/bin/llama-bench") for value in c)]
+                self.assertEqual(len(benchmarks), 0 if bad_logits else 4)
+                result = json.loads((out / "manifest.json").read_text())
+                self.assertEqual(result["neon16_consumer"], paired)
+                self.assertEqual(result["row_pair_weight_sharing"], not paired)
+                self.assertEqual(result["benchmark_scope"], "subset")
+                configured = [c for c in commands if c[:2] == ["cmake", "-S"]]
+                self.assertFalse(any("TMAC_DIAGNOSTIC_BACKEND_SOURCE" in v for v in configured[0]))
+                self.assertEqual(any("TMAC_DIAGNOSTIC_BACKEND_SOURCE" in v for v in configured[1]), paired)
+                with tarfile.open(out / "logs.tar.gz") as archive:
+                    names = archive.getnames()
+                    self.assertEqual(names.count("neon-broadcast.patch"), 1)
+                    if paired:
+                        self.assertTrue({"neon16-backend.cpp", "neon16-backend.patch", "fused.h"}.issubset(names))
+                        self.assertEqual(result["neon16_backend_sha256"], latest.digest(out / "neon16-backend.cpp"))
 
 
 if __name__ == "__main__":
