@@ -148,6 +148,17 @@ def compare_k_layout_rows(rows, counts, groups):
             for row in compare_candidate_rows(rows, counts, "kpacked")]
 
 
+def sve256_backend_source(source):
+    call, pack_call = "ggml_tmac::fused(", "ggml_tmac::pack("
+    marker = "consumer=%s tile_parts=%d\\n"
+    packing = "tmac: packed tensor=%s K=%lld M=%lld tiles=%d\\n"
+    if source.count(call) != 4 or any(source.count(anchor) != 1 for anchor in (pack_call, marker, packing)):
+        raise ValueError("Unrecognized SVE256 source")
+    return source.replace(call, "ggml_tmac::fused_sve256(").replace(pack_call, "ggml_tmac::pack_sve256(").replace(
+        marker, "consumer=%s tile_parts=%d sve_bytes=32\\n").replace(
+        packing, "tmac: packed tensor=%s K=%lld M=%lld tiles=%d layout=sve256_pair_k_v1\\n")
+
+
 def select_compilers(profile, clang_root):
     if clang_root is None:
         return
@@ -297,6 +308,9 @@ def execute(args):
     k_block_packed = getattr(args, "k_block_packed", False)
     if k_block_packed and not k_block_groups:
         raise ValueError("K-block packing requires --k-block-groups")
+    sve256 = getattr(args, "sve256", False)
+    if sve256 and (not fused or not getattr(args, "stream_weights", False) or prefetch_groups or k_block_groups):
+        raise ValueError("SVE256 requires fusion and streaming weights, without prefetch or K blocking")
     shape_name = getattr(args, "shape", "attention")
     shape = SHAPES[shape_name]
     stream_weights = getattr(args, "stream_weights", False)
@@ -306,7 +320,7 @@ def execute(args):
     hot_rows = []
     if block_rows is not None and (profile_stages or fused):
         raise ValueError("Row blocking cannot be combined with stage profiling or fusion")
-    candidates = (["blocked"] if block_rows is not None else []) + (["fused"] if fused else []) + (["prefetched"] if prefetch_groups else []) + (["kblocked"] if k_block_groups else []) + (["kpacked"] if k_block_packed else []) + (["profiled"] if profile_stages else [])
+    candidates = (["blocked"] if block_rows is not None else []) + (["fused"] if fused else []) + (["prefetched"] if prefetch_groups else []) + (["kblocked"] if k_block_groups else []) + (["kpacked"] if k_block_packed else []) + (["sve256"] if sve256 else []) + (["profiled"] if profile_stages else [])
     variants = ["native", "tmac", *candidates]
     print(f"Operator shape: {shape_name}, K={shape[0]}, M={shape[1]}", flush=True)
     if stream_weights:
@@ -320,16 +334,18 @@ def execute(args):
                  "-DGGML_CCACHE=OFF", "-DGGML_OPENMP=ON", "-DGGML_CPU_REPACK=ON", "-DGGML_BLAS=OFF",
                  "-DGGML_CPU_KLEIDIAI=OFF", "-DLLAMA_CURL=OFF", f"-DLLAMA_SOURCE={source}",
                  f"-DGGML_TMAC={'ON' if backend == 'tmac' else 'OFF'}", *latest.tmac_package_flags(prefix)]
-        flags.append(f"-DTMAC_FUSED={'ON' if fused and variant in ('fused', 'prefetched', 'kblocked', 'kpacked', 'profiled') else 'OFF'}")
+        flags.append(f"-DTMAC_FUSED={'ON' if fused and variant in ('fused', 'prefetched', 'kblocked', 'kpacked', 'sve256', 'profiled') else 'OFF'}")
         if variant in candidates:
             original = (source / "ggml/src/ggml-cpu/tmac/tmac.cpp").read_text()
-            if fused and variant in ("fused", "prefetched", "kblocked", "kpacked", "profiled"):
+            if fused and variant in ("fused", "prefetched", "kblocked", "kpacked", "sve256", "profiled"):
                 modified = (ROOT / "ggml/src/ggml-cpu/tmac/tmac.cpp").read_text()
                 shutil.copy2(ROOT / "ggml/src/ggml-cpu/tmac/fused.h", args.out / "fused.h")
                 if prefetch_groups and variant != "fused":
                     modified = prefetched_backend_source(modified, prefetch_groups)
                 if k_block_groups and variant != "fused":
                     modified = k_blocked_backend_source(modified, k_block_groups, packed=k_block_packed and variant != "kblocked")
+                if sve256 and variant != "fused":
+                    modified = sve256_backend_source(modified)
                 if variant == "profiled":
                     modified = profiled_backend_source(modified, fused=True)
             else:
@@ -347,17 +363,22 @@ def execute(args):
         log = args.out / (variant + "-build.log")
         print(f"Building the {variant} operator probe; log: {log}", flush=True)
         latest.run(["cmake", "-S", ROOT / "tmac_experiment/latest", "-B", build, *flags], log, env=env)
-        targets = ["tmac-latest-check"] + (["tmac-fused-check"] if variant == "fused" else [])
+        targets = ["tmac-latest-check"] + (["tmac-fused-check"] if variant in ("fused", "sve256") else [])
         latest.run(["cmake", "--build", build, "--target", *targets, "--parallel", str(args.jobs)], log, env=env)
-        if variant == "fused":
-            check = args.out / "fused-check.json"
-            latest.run(["numactl", f"--physcpubind={profile['cpus'][0]}", f"--membind={profile['node']}", build / "tmac-fused-check"], args.out / "fused-check.log", env=env, output=check)
-            if json.loads(check.read_text()) != {"status": "pass", "cases": 50, "bitwise_equal": True}:
+        if variant in ("fused", "sve256"):
+            check = args.out / f"{variant}-check.json"
+            command = ["numactl", f"--physcpubind={profile['cpus'][0]}", f"--membind={profile['node']}", build / "tmac-fused-check"]
+            expected = {"status": "pass", "cases": 50, "bitwise_equal": True}
+            if variant == "sve256":
+                command.append("--sve256")
+                expected["sve_bytes"] = 32
+            latest.run(command, args.out / f"{variant}-check.log", env=env, output=check)
+            if json.loads(check.read_text()) != expected:
                 raise ValueError("Fused consumer correctness gate failed")
         if candidates and variant == "tmac":
             shutil.copy2(build / "compile_commands.json", args.out / "original-tmac-compile_commands.json")
             shutil.copy2(build / "CMakeCache.txt", args.out / "original-tmac-CMakeCache.txt")
-        if (variant == "fused" and (profile_stages or prefetch_groups or k_block_groups)) or (variant in ("prefetched", "kblocked", "kpacked") and profile_stages):
+        if (variant == "fused" and (profile_stages or prefetch_groups or k_block_groups or sve256)) or (variant in ("prefetched", "kblocked", "kpacked", "sve256") and profile_stages):
             shutil.copy2(build / "compile_commands.json", args.out / f"{variant}-compile_commands.json")
             shutil.copy2(build / "CMakeCache.txt", args.out / f"{variant}-CMakeCache.txt")
         for threads in (1, 16, 32):
@@ -397,7 +418,7 @@ def execute(args):
             if backend == "tmac":
                 latest.dispatch(args.out / (name + ".log"), threads)
             expected_dispatch = rf"rows=1 threads={threads} kernel_N=1 .*consumer=fused" if stream_weights else rf"rows=7 threads={threads} kernel_N=2 .*consumer=fused"
-            if variant in ("fused", "prefetched", "kblocked", "kpacked") and not re.search(expected_dispatch, (args.out / (name + ".log")).read_text()):
+            if variant in ("fused", "prefetched", "kblocked", "kpacked", "sve256") and not re.search(expected_dispatch, (args.out / (name + ".log")).read_text()):
                 raise ValueError("Requested fused consumer did not execute")
             if variant == "prefetched" and f"prefetch_groups={prefetch_groups}" not in (args.out / (name + ".log")).read_text():
                 raise ValueError("Requested prefetch consumer did not execute")
@@ -407,14 +428,20 @@ def execute(args):
                 contents = (args.out / (name + ".log")).read_text()
                 if "layout=k_chunk_output_block_v1" not in contents or "k_block_packed=1" not in contents:
                     raise ValueError("Requested K-block packing or consumer did not execute")
+            if variant == "sve256":
+                contents = (args.out / (name + ".log")).read_text()
+                if "layout=sve256_pair_k_v1" not in contents or "sve_bytes=32" not in contents:
+                    raise ValueError("Requested SVE256 packing or consumer did not execute")
             if variant in candidates:
                 reference = "tmac"
-                if variant in ("prefetched", "kblocked", "kpacked") or (variant == "profiled" and fused):
+                if variant in ("prefetched", "kblocked", "kpacked", "sve256") or (variant == "profiled" and fused):
                     reference = "fused"
                 if variant == "profiled" and prefetch_groups:
                     reference = "prefetched"
                 if variant == "profiled" and k_block_groups:
                     reference = "kpacked" if k_block_packed else "kblocked"
+                if variant == "profiled" and sve256:
+                    reference = "sve256"
                 expected = args.out / f"{reference}-t{threads}.bin"
                 if data.stat().st_size != shape[1] * sum(counts) * 4 or data.read_bytes() != expected.read_bytes():
                     raise ValueError("Diagnostic backend changed output bytes")
@@ -425,7 +452,7 @@ def execute(args):
             for index, obj in enumerate(build.rglob("kernels.cc.o")):
                 with (args.out / f"kernels-{index}.asm").open("wb") as output:
                     subprocess.run([objdump, "-d", "-C", str(obj)], stdout=output, stderr=subprocess.STDOUT, check=True)
-        if objdump and variant in ("fused", "prefetched", "kblocked", "kpacked", "profiled"):
+        if objdump and variant in ("fused", "prefetched", "kblocked", "kpacked", "sve256", "profiled"):
             for index, obj in enumerate(build.rglob(f"{variant}-backend.cpp.o")):
                 with (args.out / f"{variant}-backend-{index}.asm").open("wb") as output:
                     subprocess.run([objdump, "-d", "-C", str(obj)], stdout=output, stderr=subprocess.STDOUT, check=True)
@@ -438,6 +465,8 @@ def execute(args):
         latest.write(args.out / "k-block-comparison.json", [{**row, "k_block_groups": k_block_groups} for row in compare_candidate_rows(rows, counts, "kblocked")])
     if k_block_packed:
         latest.write(args.out / "k-block-layout-comparison.json", compare_k_layout_rows(rows, counts, k_block_groups))
+    if sve256:
+        latest.write(args.out / "sve256-comparison.json", [{**row, "sve_bytes": 32} for row in compare_candidate_rows(rows, counts, "sve256")])
     if stream_weights:
         if fused:
             latest.write(args.out / "hot-fused-comparison.json", compare_fused_rows(hot_rows, counts))
@@ -447,6 +476,8 @@ def execute(args):
             latest.write(args.out / "hot-k-block-comparison.json", [{**row, "k_block_groups": k_block_groups} for row in compare_candidate_rows(hot_rows, counts, "kblocked")])
         if k_block_packed:
             latest.write(args.out / "hot-k-block-layout-comparison.json", compare_k_layout_rows(hot_rows, counts, k_block_groups))
+        if sve256:
+            latest.write(args.out / "hot-sve256-comparison.json", [{**row, "sve_bytes": 32} for row in compare_candidate_rows(hot_rows, counts, "sve256")])
         hot = {(row["variant"], row["threads"]): row["median_graph_us"] for row in hot_rows}
         latest.write(args.out / "working-set-comparison.json", [
             {"variant": row["variant"], "threads": row["threads"], "hot_us": hot[row["variant"], row["threads"]],
@@ -458,7 +489,8 @@ def execute(args):
                      "prefetch_groups": prefetch_groups,
                      "k_block_groups": k_block_groups,
                      "k_block_packed": k_block_packed,
-                     "scope": f"instrumented {'K-packed fused' if k_block_packed else 'K-blocked fused' if k_block_groups else 'prefetched fused' if prefetch_groups else 'fused' if fused else 'original'} T-MAC, input conversion/LUT preparation, LUT barrier wait, consumption/output conversion",
+                     "sve256": sve256,
+                     "scope": f"instrumented {'SVE256 fused' if sve256 else 'K-packed fused' if k_block_packed else 'K-blocked fused' if k_block_groups else 'prefetched fused' if prefetch_groups else 'fused' if fused else 'original'} T-MAC, input conversion/LUT preparation, LUT barrier wait, consumption/output conversion",
                      "limitations": ["stage maxima can come from different workers and must not be added as a total", "instrumented graph timing includes an added end barrier and logging; use uninstrumented controls for performance comparisons", f"ten samples per mode after {copies} verification computes and three warmups per mode"]})
     if block_rows is not None:
         indexed = {(row["variant"], row["rows"], row["threads"]): row for row in rows}
@@ -490,6 +522,9 @@ def execute(args):
                  "k_block_packed": k_block_packed, "k_packed_outputs_bitwise_equal": True if k_block_packed else None,
                  "k_packed_layout": f"k_chunk_output_block_{k_block_groups}_v1" if k_block_packed else None,
                  "k_packed_backend_sha256": latest.digest(args.out / "kpacked-backend.cpp") if k_block_packed else None,
+                 "sve256": sve256, "sve256_outputs_bitwise_equal": True if sve256 else None,
+                 "sve256_layout": "sve256_pair_k_v1" if sve256 else None,
+                 "sve256_backend_sha256": latest.digest(args.out / "sve256-backend.cpp") if sve256 else None,
                  "check_source_sha256": latest.digest(ROOT / "tmac_experiment/latest/check.cpp"),
                  "shape": {"name": shape_name, "K": shape[0], "M": shape[1]},
                  "stream_weights": stream_weights, "weight_copies": copies, "weight_working_set_bytes": copies * weight_bytes,
@@ -514,6 +549,7 @@ def main():
     parser.add_argument("--prefetch-groups", type=int, choices=(0, 4, 8, 16, 32), default=0, help="also compare an opt-in weight/scale prefetch consumer against unprefetched fusion; requires --fused")
     parser.add_argument("--k-block-groups", type=int, choices=(0, 16, 32, 64), default=0, help="also compare K-blocked LUT reuse against ordinary fusion; requires --fused and excludes --prefetch-groups")
     parser.add_argument("--k-block-packed", action="store_true", help="also compare matching chunk-first weight packing with old-layout K blocking; requires --k-block-groups")
+    parser.add_argument("--sve256", action="store_true", help="compare an opt-in 256-bit SVE single-row consumer; requires --fused --stream-weights and excludes prefetch/K blocking")
     args = parser.parse_args()
     if args.inspect_host:
         try:
@@ -534,6 +570,8 @@ def main():
         parser.error("--k-block-groups requires --fused and excludes --prefetch-groups")
     if args.k_block_packed and not args.k_block_groups:
         parser.error("--k-block-packed requires --k-block-groups")
+    if args.sve256 and (not args.fused or not args.stream_weights or args.prefetch_groups or args.k_block_groups):
+        parser.error("--sve256 requires --fused --stream-weights and excludes prefetch/K blocking")
     args.run, args.out = args.run.resolve(), args.out.resolve()
     if args.clang_root is not None:
         args.clang_root = args.clang_root.resolve()

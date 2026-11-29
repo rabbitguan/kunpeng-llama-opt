@@ -11,7 +11,7 @@
 #include <vector>
 
 template<int Rows>
-static void check(int k, int mode, std::mt19937 & random) {
+static void check(int k, int mode, std::mt19937 & random, bool sve256) {
     const int groups = k / 32;
     std::vector<uint8_t> weights(size_t(groups) * 1024);
     std::vector<float16_t> scales(size_t(groups) * 64);
@@ -68,6 +68,49 @@ static void check(int k, int mode, std::mt19937 & random) {
     ggml_tmac::fused(k, packed.data() + 64, packed_scales.data() + 8, input);
     std::vector<float> full[Rows];
     for (int r = 0; r < Rows; ++r) full[r] = outputs[r];
+    std::vector<uint8_t> wide(weights.size() + 128, 193);
+    std::vector<float16_t> wide_scales(scales.size() + 16, 91);
+    ggml_tmac::pack_sve256(k, weights.data(), scales.data(), wide.data() + 64, wide_scales.data() + 8);
+    for (int block = 0; block < 8; ++block) {
+        for (int group = 0; group < groups; ++group) {
+            const size_t from = size_t(group) * 8 + block;
+            const size_t to = size_t(block / 2) * groups + group;
+            for (int table = 0; table < 8; ++table) {
+                for (int byte = 0; byte < 16; ++byte) {
+                    const size_t index = to * 256 + table * 32 + (byte / 8) * 16 + (block % 2) * 8 + byte % 8;
+                    if (wide[64 + index] != weights[from * 128 + table * 16 + byte]) {
+                        throw std::runtime_error("SVE packing changed weight bytes");
+                    }
+                }
+            }
+            if (std::memcmp(wide_scales.data() + 8 + to * 16 + (block % 2) * 8, scales.data() + from * 8, 8 * sizeof(float16_t))) {
+                throw std::runtime_error("SVE packing changed scale bytes");
+            }
+        }
+    }
+    for (int i = 0; i < 64; ++i) {
+        if (wide[i] != 193 || wide[weights.size() + 64 + i] != 193) throw std::runtime_error("SVE weight packing overwrote canaries");
+    }
+    for (int i = 0; i < 8; ++i) {
+        if (wide_scales[i] != 91 || wide_scales[scales.size() + 8 + i] != 91) throw std::runtime_error("SVE scale packing overwrote canaries");
+    }
+#if defined(__ARM_FEATURE_SVE)
+    if (sve256) {
+        for (auto & values : outputs) std::fill(values.begin(), values.end(), 91);
+        ggml_tmac::fused_sve256(k, wide.data() + 64, wide_scales.data() + 8, input);
+        for (int r = 0; r < Rows; ++r) {
+            if (std::memcmp(outputs[r].data(), full[r].data(), full[r].size() * sizeof(float))) {
+                for (int i = 0; i < 80; ++i) {
+                    if (std::memcmp(&outputs[r][i], &full[r][i], sizeof(float))) {
+                        std::fprintf(stderr, "SVE mismatch rows=%d K=%d mode=%d row=%d slot=%d expected=%.9g actual=%.9g\n", Rows, k, mode, r, i, full[r][i], outputs[r][i]);
+                        break;
+                    }
+                }
+                throw std::runtime_error("SVE consumer changed output bytes or canaries");
+            }
+        }
+    }
+#endif
     auto check_prefetch = [&](auto distance) {
         for (auto & values : outputs) std::fill(values.begin(), values.end(), 91);
         ggml_tmac::fused_prefetched<decltype(distance)::value>(k, packed.data() + 64, packed_scales.data() + 8, input);
@@ -134,9 +177,14 @@ static void check(int k, int mode, std::mt19937 & random) {
     const int boundaries[] = {0, 1, 3, 7, 8};
     for (int part = 0; part < 4; ++part) {
         const int begin = boundaries[part], end = boundaries[part + 1];
-        for (int variant : {0, 1, 2, 3}) {
+        for (int variant : {0, 1, 2, 3, 4}) {
+            if (variant == 4 && !sve256) continue;
             for (auto & values : outputs) std::fill(values.begin(), values.end(), 91);
-            if (variant == 3) {
+            if (variant == 4) {
+#if defined(__ARM_FEATURE_SVE)
+                ggml_tmac::fused_sve256(k, wide.data() + 64, wide_scales.data() + 8, input, begin, end);
+#endif
+            } else if (variant == 3) {
                 ggml_tmac::fused_k_packed<32>(k, chunked.data() + 64, chunked_scales.data() + 8, input, begin, end);
             } else if (variant == 2) {
                 ggml_tmac::fused_k_blocked<32>(k, packed.data() + 64, packed_scales.data() + 8, input, begin, end);
@@ -185,18 +233,25 @@ static void check(int k, int mode, std::mt19937 & random) {
     }
 }
 
-int main() {
+int main(int argc, char ** argv) {
     try {
+        if (argc > 2 || (argc == 2 && std::strcmp(argv[1], "--sve256"))) throw std::runtime_error("expected optional --sve256");
+        const bool sve256 = argc == 2;
+#if defined(__ARM_FEATURE_SVE)
+        if (sve256 && svcntb() != 32) throw std::runtime_error("SVE256 requires an active 32-byte vector");
+#else
+        if (sve256) throw std::runtime_error("SVE256 was not compiled");
+#endif
         std::mt19937 random(20261127);
         int cases = 0;
         for (int k : {32, 96, 4096, 11008, 14336}) {
             for (int mode = 0; mode < 5; ++mode) {
-                check<1>(k, mode, random);
-                check<2>(k, mode, random);
+                check<1>(k, mode, random, sve256);
+                check<2>(k, mode, random, sve256);
                 cases += 2;
             }
         }
-        std::printf("{\"status\":\"pass\",\"cases\":%d,\"bitwise_equal\":true}\n", cases);
+        std::printf("{\"status\":\"pass\",\"cases\":%d,\"bitwise_equal\":true%s}\n", cases, sve256 ? ",\"sve_bytes\":32" : "");
     } catch (const std::exception & error) {
         std::fprintf(stderr, "%s\n", error.what());
         return 1;

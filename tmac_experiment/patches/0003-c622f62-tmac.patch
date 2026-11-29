@@ -436,12 +436,15 @@
 +}
 --- /dev/null
 +++ b/ggml/src/ggml-cpu/tmac/fused.h
-@@ -0,0 +1,233 @@
+@@ -0,0 +1,330 @@
 +#pragma once
 +
 +#include <arm_neon.h>
 +#include <cstdint>
 +#include <cstring>
++#if defined(__ARM_FEATURE_SVE)
++#include <arm_sve.h>
++#endif
 +
 +extern "C" {
 +int32_t partial_max_reset(void * scales);
@@ -495,6 +498,23 @@
 +            const size_t to = size_t(block) * groups + group;
 +            std::memcpy(packed + to * 128, weights + from * 128, 128);
 +            std::memcpy(packed_scales + to * 8, scales + from * 8, 8 * sizeof(float16_t));
++        }
++    }
++}
++
++inline void pack_sve256(int k, const uint8_t * weights, const float16_t * scales, uint8_t * packed, float16_t * packed_scales) {
++    const int groups = k / 32;
++    for (int pair = 0; pair < 4; ++pair) {
++        for (int group = 0; group < groups; ++group) {
++            const size_t to = size_t(pair) * groups + group;
++            for (int block = 0; block < 2; ++block) {
++                const size_t from = size_t(group) * 8 + pair * 2 + block;
++                for (int table = 0; table < 8; ++table) {
++                    std::memcpy(packed + to * 256 + table * 32 + block * 8, weights + from * 128 + table * 16, 8);
++                    std::memcpy(packed + to * 256 + table * 32 + 16 + block * 8, weights + from * 128 + table * 16 + 8, 8);
++                }
++                std::memcpy(packed_scales + to * 16 + block * 8, scales + from * 8, 8 * sizeof(float16_t));
++            }
 +        }
 +    }
 +}
@@ -666,6 +686,83 @@
 +inline void fused_k_packed(int k, const uint8_t * weights, const float16_t * scales, const row (&input)[Rows], int block_begin = 0, int block_end = 8) {
 +    fused_k_blocked<Groups, true>(k, weights, scales, input, block_begin, block_end);
 +}
++
++#if defined(__ARM_FEATURE_SVE)
++inline void sve256_row(int k, const uint8_t * weights, const float16_t * scales, const row & input, int block_begin, int block_end) {
++    if (svcntb() != 32) {
++        __builtin_trap();
++    }
++    const svbool_t bytes = svptrue_b8(), halves = svptrue_b16();
++    for (int pair = block_begin / 2; pair < (block_end + 1) / 2; ++pair) {
++        svfloat16_t p0 = svdup_n_f16(0), p1 = svdup_n_f16(0), p2 = svdup_n_f16(0), p3 = svdup_n_f16(0);
++        for (int group = 0; group < k / 32; ++group) {
++            const size_t index = size_t(pair) * (k / 32) + group;
++            const uint8_t * w = weights + index * 256;
++            const svuint8_t packed = svld1_u8(bytes, w);
++            const svint8_t table = svld1rq_s8(bytes, input.lut + group * 128);
++            const svint8_t bottom = svtbl_s8(table, svand_n_u8_x(bytes, packed, 15));
++            const svint8_t top = svtbl_s8(table, svlsr_n_u8_x(bytes, packed, 4));
++            svint16_t s0 = svunpklo_s16(bottom), s1 = svunpkhi_s16(bottom);
++            svint16_t s2 = svunpklo_s16(top), s3 = svunpkhi_s16(top);
++#if defined(__clang__)
++#pragma clang loop unroll_count(2)
++#elif defined(__GNUC__)
++#pragma GCC unroll 2
++#endif
++            for (int j = 1; j < 8; ++j) {
++                const svuint8_t values = svld1_u8(bytes, w + j * 32);
++                const svint8_t lut = svld1rq_s8(bytes, input.lut + group * 128 + j * 16);
++                const svint8_t low = svtbl_s8(lut, svand_n_u8_x(bytes, values, 15));
++                const svint8_t high = svtbl_s8(lut, svlsr_n_u8_x(bytes, values, 4));
++                s0 = svadd_s16_x(halves, s0, svunpklo_s16(low));
++                s1 = svadd_s16_x(halves, s1, svunpkhi_s16(low));
++                s2 = svadd_s16_x(halves, s2, svunpklo_s16(high));
++                s3 = svadd_s16_x(halves, s3, svunpkhi_s16(high));
++            }
++            const svfloat16_t scale = svld1_f16(halves, scales + index * 16);
++            const svfloat16_t lut_scale = svdup_n_f16(input.scales[group]);
++            // Match the recorded GCC kernel's fused FP16 group operations.
++            const svfloat16_t v0 = svmla_f16_x(halves, svdup_n_f16(input.biases[group]), svcvt_f16_s16_x(halves, s0), lut_scale);
++            const svfloat16_t v1 = svmul_f16_x(halves, svcvt_f16_s16_x(halves, s1), lut_scale);
++            const svfloat16_t v2 = svmul_f16_x(halves, svcvt_f16_s16_x(halves, s2), lut_scale);
++            const svfloat16_t v3 = svmul_f16_x(halves, svcvt_f16_s16_x(halves, s3), lut_scale);
++            p0 = svmla_f16_x(halves, p0, v0, scale);
++            p1 = svmla_f16_x(halves, p1, v1, scale);
++            p2 = svmla_f16_x(halves, p2, v2, scale);
++            p3 = svmla_f16_x(halves, p3, v3, scale);
++        }
++        alignas(64) float16_t partial[4][16];
++        svst1_f16(halves, partial[0], p0);
++        svst1_f16(halves, partial[1], p1);
++        svst1_f16(halves, partial[2], p2);
++        svst1_f16(halves, partial[3], p3);
++        for (int block = pair * 2; block < pair * 2 + 2; ++block) {
++            if (block < block_begin || block >= block_end) continue;
++            const int offset = (block % 2) * 8;
++            const float16x8_t a = vld1q_f16(partial[0] + offset), b = vld1q_f16(partial[1] + offset);
++            const float16x8_t c = vld1q_f16(partial[2] + offset), d = vld1q_f16(partial[3] + offset);
++#if defined(TMAC_HALF_STORAGE_FALLBACK)
++            const float32x4_t low = ((vcvt_f32_f16(vget_low_f16(a)) * 0.5f + vcvt_f32_f16(vget_low_f16(b))) + vcvt_f32_f16(vget_low_f16(c)) * 2.0f) + vcvt_f32_f16(vget_low_f16(d)) * 4.0f;
++            const float32x4_t high = ((vcvt_high_f32_f16(a) * 0.5f + vcvt_high_f32_f16(b)) + vcvt_high_f32_f16(c) * 2.0f) + vcvt_high_f32_f16(d) * 4.0f;
++            vst1q_f32(input.output + block * 8, vcvt_f32_f16(vcvt_f16_f32(low)));
++            vst1q_f32(input.output + block * 8 + 4, vcvt_f32_f16(vcvt_f16_f32(high)));
++#else
++            const float16x8_t merged = ((a * vdupq_n_f16(0.5f) + b) + c * vdupq_n_f16(2.0f)) + d * vdupq_n_f16(4.0f);
++            vst1q_f32(input.output + block * 8, vcvt_f32_f16(vget_low_f16(merged)));
++            vst1q_f32(input.output + block * 8 + 4, vcvt_high_f32_f16(merged));
++#endif
++        }
++    }
++}
++
++template<int Rows>
++inline void fused_sve256(int k, const uint8_t * weights, const float16_t * scales, const row (&input)[Rows], int block_begin = 0, int block_end = 8) {
++    static_assert(Rows == 1 || Rows == 2, "unsupported T-MAC row count");
++    for (int r = 0; r < Rows; ++r) {
++        sve256_row(k, weights, scales, input[r], block_begin, block_end);
++    }
++}
++#endif
 +
 +} // namespace ggml_tmac
 +
