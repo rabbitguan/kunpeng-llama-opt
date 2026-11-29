@@ -93,12 +93,52 @@ static void check(int k, int mode, std::mt19937 & random) {
     check_k_block(std::integral_constant<int, 16>{});
     check_k_block(std::integral_constant<int, 32>{});
     check_k_block(std::integral_constant<int, 64>{});
+    std::vector<uint8_t> chunked(weights.size() + 128, 193);
+    std::vector<float16_t> chunked_scales(scales.size() + 16, 91);
+    auto check_k_packing = [&](auto chunk_size) {
+        constexpr int count = decltype(chunk_size)::value;
+        ggml_tmac::pack_k_blocked<count>(k, weights.data(), scales.data(), chunked.data() + 64, chunked_scales.data() + 8);
+        size_t to = 0;
+        for (int first = 0; first < groups; first += count) {
+            for (int block = 0; block < 8; ++block) {
+                for (int group = first; group < groups && group < first + count; ++group, ++to) {
+                    const size_t from = size_t(group) * 8 + block;
+                    if (std::memcmp(chunked.data() + 64 + to * 128, weights.data() + from * 128, 128) ||
+                        std::memcmp(chunked_scales.data() + 8 + to * 8, scales.data() + from * 8, 8 * sizeof(float16_t))) {
+                        throw std::runtime_error("K packing changed weight or scale bytes");
+                    }
+                }
+            }
+        }
+        for (int i = 0; i < 64; ++i) {
+            if (chunked[i] != 193 || chunked[weights.size() + 64 + i] != 193) {
+                throw std::runtime_error("K weight packing overwrote canaries");
+            }
+        }
+        for (int i = 0; i < 8; ++i) {
+            if (chunked_scales[i] != 91 || chunked_scales[scales.size() + 8 + i] != 91) {
+                throw std::runtime_error("K scale packing overwrote canaries");
+            }
+        }
+        for (auto & values : outputs) std::fill(values.begin(), values.end(), 91);
+        ggml_tmac::fused_k_packed<count>(k, chunked.data() + 64, chunked_scales.data() + 8, input);
+        for (int r = 0; r < Rows; ++r) {
+            if (std::memcmp(outputs[r].data(), full[r].data(), full[r].size() * sizeof(float))) {
+                throw std::runtime_error("K packing changed outputs or canaries");
+            }
+        }
+    };
+    check_k_packing(std::integral_constant<int, 16>{});
+    check_k_packing(std::integral_constant<int, 64>{});
+    check_k_packing(std::integral_constant<int, 32>{});
     const int boundaries[] = {0, 1, 3, 7, 8};
     for (int part = 0; part < 4; ++part) {
         const int begin = boundaries[part], end = boundaries[part + 1];
-        for (int variant : {0, 1, 2}) {
+        for (int variant : {0, 1, 2, 3}) {
             for (auto & values : outputs) std::fill(values.begin(), values.end(), 91);
-            if (variant == 2) {
+            if (variant == 3) {
+                ggml_tmac::fused_k_packed<32>(k, chunked.data() + 64, chunked_scales.data() + 8, input, begin, end);
+            } else if (variant == 2) {
                 ggml_tmac::fused_k_blocked<32>(k, packed.data() + 64, packed_scales.data() + 8, input, begin, end);
             } else if (variant == 1) {
                 ggml_tmac::fused_prefetched<8>(k, packed.data() + 64, packed_scales.data() + 8, input, begin, end);

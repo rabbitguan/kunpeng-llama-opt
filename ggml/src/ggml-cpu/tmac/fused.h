@@ -60,6 +60,23 @@ inline void pack(int k, const uint8_t * weights, const float16_t * scales, uint8
     }
 }
 
+template<int Groups>
+inline void pack_k_blocked(int k, const uint8_t * weights, const float16_t * scales, uint8_t * packed, float16_t * packed_scales) {
+    static_assert(Groups == 16 || Groups == 32 || Groups == 64, "unsupported K block");
+    const int groups = k / 32;
+    for (int first = 0; first < groups; first += Groups) {
+        const int count = groups - first < Groups ? groups - first : Groups;
+        for (int block = 0; block < 8; ++block) {
+            for (int offset = 0; offset < count; ++offset) {
+                const size_t from = size_t(first + offset) * 8 + block;
+                const size_t to = size_t(first) * 8 + block * count + offset;
+                std::memcpy(packed + to * 128, weights + from * 128, 128);
+                std::memcpy(packed_scales + to * 8, scales + from * 8, 8 * sizeof(float16_t));
+            }
+        }
+    }
+}
+
 inline void prepare(int groups, float16_t * input, int8_t * lut, float16_t * scales, float16_t * biases) {
     for (int group = 0; group < groups; ++group) {
         partial_max_reset(scales + group);
@@ -77,10 +94,11 @@ struct group_range {
 };
 
 // The frozen layout has 256 bit-plane entries for 64 output channels.
-template<int Rows, int PrefetchGroups = 0, bool GroupRange = false>
+template<int Rows, int PrefetchGroups = 0, bool GroupRange = false, bool PackedGroups = false>
 inline void fused(int k, const uint8_t * weights, const float16_t * scales, const row (&input)[Rows], int block_begin = 0, int block_end = 8, const group_range * range = nullptr) {
     static_assert(Rows == 1 || Rows == 2, "unsupported T-MAC row count");
     static_assert(PrefetchGroups >= 0 && PrefetchGroups <= 32, "unsupported prefetch distance");
+    static_assert(!PackedGroups || (GroupRange && PrefetchGroups == 0), "packed K blocks require a range without prefetch");
     const uint8x16_t mask = vdupq_n_u8(15);
     for (int block = block_begin; block < block_end; ++block) {
         float16x8_t partial[Rows][4];
@@ -96,7 +114,8 @@ inline void fused(int k, const uint8_t * weights, const float16_t * scales, cons
         }
         for (int group = GroupRange ? range->first : 0; group < (GroupRange ? range->last : k / 32); ++group) {
             int16x8_t sums[Rows][4];
-            const uint8_t * group_weights = weights + (size_t(block) * (k / 32) + group) * 128;
+            const size_t index = PackedGroups ? size_t(range->first) * 8 + block * (range->last - range->first) + group - range->first : size_t(block) * (k / 32) + group;
+            const uint8_t * group_weights = weights + index * 128;
 #if defined(__GNUC__) || defined(__clang__)
             if constexpr (PrefetchGroups > 0) {
                 if (group + PrefetchGroups < k / 32) {
@@ -144,7 +163,7 @@ inline void fused(int k, const uint8_t * weights, const float16_t * scales, cons
                     sums[r][3] = vaddw_high_s8(sums[r][3], top);
                 }
             }
-            const float16x8_t scale = vld1q_f16(scales + (size_t(block) * (k / 32) + group) * 8);
+            const float16x8_t scale = vld1q_f16(scales + index * 8);
             GGML_TMAC_UNROLL_ROWS
             for (int r = 0; r < Rows; ++r) {
                 const float16x8_t lut_scale = vdupq_n_f16(input[r].scales[group]);
@@ -192,7 +211,7 @@ inline void fused_prefetched(int k, const uint8_t * weights, const float16_t * s
     fused<Rows, PrefetchGroups>(k, weights, scales, input, block_begin, block_end);
 }
 
-template<int Groups, int Rows>
+template<int Groups, bool PackedGroups = false, int Rows>
 inline void fused_k_blocked(int k, const uint8_t * weights, const float16_t * scales, const row (&input)[Rows], int block_begin = 0, int block_end = 8) {
     static_assert(Groups == 16 || Groups == 32 || Groups == 64, "unsupported K block");
     alignas(64) float16_t state[8 * Rows * 4 * 8];
@@ -200,8 +219,13 @@ inline void fused_k_blocked(int k, const uint8_t * weights, const float16_t * sc
     for (int first = 0; first < k / 32; first += Groups) {
         const int last = first + Groups < k / 32 ? first + Groups : k / 32;
         const group_range range = {first, last, state};
-        fused<Rows, 0, true>(k, weights, scales, input, block_begin, block_end, &range);
+        fused<Rows, 0, true, PackedGroups>(k, weights, scales, input, block_begin, block_end, &range);
     }
+}
+
+template<int Groups, int Rows>
+inline void fused_k_packed(int k, const uint8_t * weights, const float16_t * scales, const row (&input)[Rows], int block_begin = 0, int block_end = 8) {
+    fused_k_blocked<Groups, true>(k, weights, scales, input, block_begin, block_end);
 }
 
 } // namespace ggml_tmac
