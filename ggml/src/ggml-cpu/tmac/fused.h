@@ -71,9 +71,10 @@ inline void prepare(int groups, float16_t * input, int8_t * lut, float16_t * sca
 }
 
 // The frozen layout has 256 bit-plane entries for 64 output channels.
-template<int Rows>
+template<int Rows, int PrefetchGroups = 0>
 inline void fused(int k, const uint8_t * weights, const float16_t * scales, const row (&input)[Rows], int block_begin = 0, int block_end = 8) {
     static_assert(Rows == 1 || Rows == 2, "unsupported T-MAC row count");
+    static_assert(PrefetchGroups >= 0 && PrefetchGroups <= 32, "unsupported prefetch distance");
     const uint8x16_t mask = vdupq_n_u8(15);
     for (int block = block_begin; block < block_end; ++block) {
         float16x8_t partial[Rows][4];
@@ -86,6 +87,17 @@ inline void fused(int k, const uint8_t * weights, const float16_t * scales, cons
         for (int group = 0; group < k / 32; ++group) {
             int16x8_t sums[Rows][4];
             const uint8_t * group_weights = weights + (size_t(block) * (k / 32) + group) * 128;
+#if defined(__GNUC__) || defined(__clang__)
+            if constexpr (PrefetchGroups > 0) {
+                if (group + PrefetchGroups < k / 32) {
+                    __builtin_prefetch(group_weights + PrefetchGroups * 128, 0, 2);
+                    __builtin_prefetch(group_weights + PrefetchGroups * 128 + 64, 0, 2);
+                    __builtin_prefetch(scales + (size_t(block) * (k / 32) + group + PrefetchGroups) * 8, 0, 2);
+                }
+            }
+#else
+            static_assert(PrefetchGroups == 0, "prefetch requires GCC or Clang");
+#endif
             const uint8x16_t packed0 = vld1q_u8(group_weights);
             const uint8x16_t packed1 = vld1q_u8(group_weights + 16);
             const uint8x16_t low0 = vandq_u8(packed0, mask), high0 = vshrq_n_u8(packed0, 4);
@@ -152,6 +164,11 @@ inline void fused(int k, const uint8_t * weights, const float16_t * scales, cons
 #endif
         }
     }
+}
+
+template<int PrefetchGroups, int Rows>
+inline void fused_prefetched(int k, const uint8_t * weights, const float16_t * scales, const row (&input)[Rows], int block_begin = 0, int block_end = 8) {
+    fused<Rows, PrefetchGroups>(k, weights, scales, input, block_begin, block_end);
 }
 
 } // namespace ggml_tmac

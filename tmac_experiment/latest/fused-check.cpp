@@ -7,6 +7,7 @@
 #include <cstring>
 #include <random>
 #include <stdexcept>
+#include <type_traits>
 #include <vector>
 
 template<int Rows>
@@ -67,16 +68,35 @@ static void check(int k, int mode, std::mt19937 & random) {
     ggml_tmac::fused(k, packed.data() + 64, packed_scales.data() + 8, input);
     std::vector<float> full[Rows];
     for (int r = 0; r < Rows; ++r) full[r] = outputs[r];
+    auto check_prefetch = [&](auto distance) {
+        for (auto & values : outputs) std::fill(values.begin(), values.end(), 91);
+        ggml_tmac::fused_prefetched<decltype(distance)::value>(k, packed.data() + 64, packed_scales.data() + 8, input);
+        for (int r = 0; r < Rows; ++r) {
+            if (std::memcmp(outputs[r].data(), full[r].data(), full[r].size() * sizeof(float))) {
+                throw std::runtime_error("prefetch changed outputs or canaries");
+            }
+        }
+    };
+    check_prefetch(std::integral_constant<int, 4>{});
+    check_prefetch(std::integral_constant<int, 8>{});
+    check_prefetch(std::integral_constant<int, 16>{});
+    check_prefetch(std::integral_constant<int, 32>{});
     const int boundaries[] = {0, 1, 3, 7, 8};
     for (int part = 0; part < 4; ++part) {
         const int begin = boundaries[part], end = boundaries[part + 1];
-        for (auto & values : outputs) std::fill(values.begin(), values.end(), 91);
-        ggml_tmac::fused(k, packed.data() + 64, packed_scales.data() + 8, input, begin, end);
-        for (int r = 0; r < Rows; ++r) {
-            for (int i = 0; i < 80; ++i) {
-                const float expected = i >= 8 + begin * 8 && i < 8 + end * 8 ? full[r][i] : 91;
-                if (std::memcmp(&expected, &outputs[r][i], sizeof(float))) {
-                    throw std::runtime_error("fused partition changed output or wrote outside its range");
+        for (bool prefetched : {false, true}) {
+            for (auto & values : outputs) std::fill(values.begin(), values.end(), 91);
+            if (prefetched) {
+                ggml_tmac::fused_prefetched<8>(k, packed.data() + 64, packed_scales.data() + 8, input, begin, end);
+            } else {
+                ggml_tmac::fused(k, packed.data() + 64, packed_scales.data() + 8, input, begin, end);
+            }
+            for (int r = 0; r < Rows; ++r) {
+                for (int i = 0; i < 80; ++i) {
+                    const float expected = i >= 8 + begin * 8 && i < 8 + end * 8 ? full[r][i] : 91;
+                    if (std::memcmp(&expected, &outputs[r][i], sizeof(float))) {
+                        throw std::runtime_error("fused partition changed output or wrote outside its range");
+                    }
                 }
             }
         }

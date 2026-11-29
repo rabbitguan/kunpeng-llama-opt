@@ -286,16 +286,18 @@ class LatestTest(unittest.TestCase):
                 counts = (1,) if stream else (1, 7, 32)
                 if len(command) > index + 2:
                     Path(command[index + 2]).write_bytes(bytes(m * sum(counts) * 4))
+                factor = 0.9 if output.name.startswith("prefetched-") else 1.0
                 records = [{"rows": count, "threads": threads, "K": k, "M": m, "status": "pass",
                             "weight_mode": mode, "weight_copies": copies if mode == "stream" else 1,
                             "allocated_weight_copies": copies, "weight_working_set_bytes": weight_bytes * (copies if mode == "stream" else 1),
-                            "buffer": "CPU_TMAC" if tmac else "CPU_REPACK", "samples_us": [20.0 if mode == "stream" else 10.0] * 10,
-                            "median_graph_us": 20.0 if mode == "stream" else 10.0} for count in counts for mode in (("hot", "stream") if stream else ("hot",))]
+                            "buffer": "CPU_TMAC" if tmac else "CPU_REPACK", "samples_us": [(20.0 if mode == "stream" else 10.0) * factor] * 10,
+                            "median_graph_us": (20.0 if mode == "stream" else 10.0) * factor} for count in counts for mode in (("hot", "stream") if stream else ("hot",))]
                 output.write_text("\n".join(json.dumps(row) for row in records))
                 log.write_text(f"tmac: packed tensor=w\ntmac: compute tensor=w threads={threads} kernel_N=1\n")
-                if output.name.startswith("fused-"):
+                if output.name.startswith(("fused-", "prefetched-")):
                     with log.open("a") as log_stream:
-                        log_stream.write(f"tmac: compute tensor=w rows=1 threads={threads} kernel_N=1 tiles=64 consumer=fused\n")
+                        marker = f" prefetch_groups={args.prefetch_groups}" if output.name.startswith("prefetched-") else ""
+                        log_stream.write(f"tmac: compute tensor=w rows=1 threads={threads} kernel_N=1 tiles=64 consumer=fused{marker}\n")
                         log_stream.write(f"tmac: compute tensor=w rows=7 threads={threads} kernel_N=2 tiles=64 consumer=fused\n")
                 if output.name.startswith("profiled-"):
                     with log.open("a") as log_stream:
@@ -337,6 +339,7 @@ class LatestTest(unittest.TestCase):
                 args.profile_stages = True
                 args.shape = "ffn-down"
                 args.stream_weights = True
+                args.prefetch_groups = 8
                 args.out = root / "fused-profiled"
                 diagnose.execute(args)
             combined = json.loads((args.out / "diagnosis.json").read_text())
@@ -345,10 +348,10 @@ class LatestTest(unittest.TestCase):
             self.assertEqual(combined["shape"], {"name": "ffn-down", "K": 14336, "M": 4096})
             self.assertEqual(combined["weight_copies"], 9)
             working_sets = json.loads((args.out / "working-set-comparison.json").read_text())
-            self.assertEqual(len(working_sets), 9)
+            self.assertEqual(len(working_sets), 12)
             self.assertTrue(all(row["stream_over_hot"] == 2 for row in working_sets))
             combined_stages = json.loads((args.out / "stage-profile.json").read_text())
-            self.assertIn("instrumented fused", combined_stages["scope"])
+            self.assertIn("instrumented prefetched fused", combined_stages["scope"])
             self.assertEqual(combined_stages["shape"], {"K": 14336, "M": 4096})
             self.assertEqual(len(combined_stages["records"]), 6)
             for row in combined_stages["records"]:
@@ -357,6 +360,13 @@ class LatestTest(unittest.TestCase):
             self.assertIn("profile_clock", (args.out / "profiled-backend.cpp").read_text())
             self.assertTrue((args.out / "fused-compile_commands.json").exists())
             self.assertEqual((args.out / "fused-CMakeCache.txt").read_bytes(), b"// compiler metadata: \xe0\xff\n")
+            self.assertTrue((args.out / "prefetched-CMakeCache.txt").exists())
+            prefetch = json.loads((args.out / "prefetch-comparison.json").read_text())
+            self.assertEqual(len(prefetch), 3)
+            for row in prefetch:
+                self.assertEqual(row["weight_mode"], "stream")
+                self.assertAlmostEqual(row["unprefetched_over_prefetched"], 20 / 18)
+            self.assertTrue(combined["prefetched_outputs_bitwise_equal"])
             args.out = root / "fused"
             fused = json.loads((args.out / "diagnosis.json").read_text())
             self.assertTrue(fused["fused_outputs_bitwise_equal"])
@@ -392,13 +402,23 @@ class LatestTest(unittest.TestCase):
             self.assertEqual(metadata["execution_profile"]["hostname"], "cnkunpengb04")
             self.assertEqual(metadata["execution_profile"]["cpus"], list(range(64, 128, 2)))
             measurements = [command for command in commands if command[0] == "numactl" and any(str(value).startswith("--bench-") for value in command)]
-            self.assertEqual(len(measurements), 45)
+            self.assertEqual(len(measurements), 48)
             for position, command in enumerate(measurements):
                 index = next(i for i, value in enumerate(command) if str(value).startswith("--bench-"))
                 first = 64 if position < 6 else 128
                 expected = list(range(first, first + 64, 2))[:int(command[index + 1])]
                 self.assertEqual(command[1], "--physcpubind=" + ",".join(map(str, expected)))
                 self.assertEqual(command[2], "--membind=" + ("0" if position < 6 else "1"))
+
+    def test_prefetch_source_override_is_explicit_and_rejects_unknown_sources(self):
+        source = (ROOT / "ggml/src/ggml-cpu/tmac/tmac.cpp").read_text()
+        modified = diagnose.prefetched_backend_source(source, 8)
+        self.assertEqual(modified.count("ggml_tmac::fused_prefetched<8>("), 4)
+        self.assertIn("prefetch_groups=8", modified)
+        with self.assertRaises(ValueError):
+            diagnose.prefetched_backend_source(LEGACY_BACKEND, 8)
+        with self.assertRaises(ValueError):
+            diagnose.prefetched_backend_source(source, 3)
 
     def test_diagnostic_ratio_uses_durations_in_the_correct_direction(self):
         rows = [{"variant": variant, "rows": count, "threads": threads, "median_graph_us": value}
