@@ -58,6 +58,10 @@ class CombinedTest(unittest.TestCase):
                 model.write_bytes(b"fixture")
                 args = argparse.Namespace(out=out, allow_host_change=True, numa_node=2, jobs=4,
                     consumer="neon16", model=[model], threads=[32], optimize=optimize, benchmark=optimize)
+                if broken == "logits":
+                    other = out / "other.gguf"
+                    other.write_bytes(b"other model")
+                    args.model.append(other)
                 profile = {"cpus": list(range(128, 192, 2)), "node": 2, "arm_arch": "armv8.6-a+sve+dotprod+i8mm+fp16",
                     "toolchain": {"env": {}, "CMAKE_C_COMPILER": "gcc", "CMAKE_CXX_COMPILER": "g++",
                         "CMAKE_C_COMPILER_version": "compiler", "CMAKE_CXX_COMPILER_version": "compiler"}}
@@ -128,8 +132,17 @@ class CombinedTest(unittest.TestCase):
                     if broken:
                         with self.assertRaises(ValueError):
                             combined.build_and_check(args, {"profile": profile}, manifest)
-                        self.assertNotIn("models_checked", manifest)
-                        bench.assert_not_called()
+                        if broken == "logits":
+                            self.assertEqual(manifest["models_checked"], 2)
+                            self.assertEqual(manifest["status"], "model_logits_failed")
+                            results = json.loads((out / "model-correctness.json").read_text())
+                            self.assertEqual(len(results), 2 * (3 if optimize else 2) * len(combined.modes(optimize)))
+                            self.assertEqual({row["model"] for row in results}, set(map(str, args.model)))
+                            self.assertEqual({row["mode"] for row in manifest["model_gate_failures"]}, {"both"})
+                            self.assertEqual(bench.call_count, int(optimize))
+                        else:
+                            self.assertNotIn("models_checked", manifest)
+                            bench.assert_not_called()
                     else:
                         combined.build_and_check(args, {"profile": profile}, manifest)
                         self.assertEqual(checks, ["attention", *combined.modes(optimize).values()])
@@ -189,6 +202,29 @@ class CombinedTest(unittest.TestCase):
                 combined.latest.write(out / "model-correctness.json", [row for row in checks if not row["history"]])
                 with self.assertRaisesRegex(ValueError, "long-context"):
                     combined.benchmark(args, manifest, {})
+
+                checks = json.loads(json.dumps(checks))
+                failed = next(row for row in checks if row["model"] == str(models[0]) and row["mode"] == "tmac" and row["history"] == 1024)
+                failed["steps"][0]["status"] = "failed"
+                combined.latest.write(out / "model-correctness.json", checks)
+                manifest["status"] = "model_logits_failed"
+                modes.clear()
+                combined.benchmark(args, manifest, {})
+                self.assertEqual(manifest["status"], "model_logits_failed")
+                self.assertEqual(manifest["benchmark_status"], "passed_modes_only")
+                self.assertEqual(manifest["benchmark_excluded_modes"], {str(models[0]): ["tmac"], str(models[1]): []})
+                self.assertEqual(modes, {"off", "tmac_hybrid", "q8", "q8_gemv"})
+                result = json.loads((out / "benchmark-comparison.json").read_text())
+                self.assertEqual(len(result), 10)
+                self.assertTrue(all(row["over_previous_optimization"] is None for row in result if row["mode"] == "tmac_hybrid"))
+                self.assertTrue(all(row["over_previous_optimization"] == 1.1 for row in result if row["mode"] == "q8_gemv"))
+                failed = next(row for row in checks if row["model"] == str(models[0]) and row["mode"] == "off")
+                failed["steps"][0]["status"] = "failed"
+                combined.latest.write(out / "model-correctness.json", checks)
+                modes.clear()
+                with self.assertRaisesRegex(ValueError, "reference failed"):
+                    combined.benchmark(args, manifest, {})
+                self.assertFalse(modes)
 
     def test_failure_archive_keeps_deduplicated_logits_readable(self):
         with tempfile.TemporaryDirectory() as directory:

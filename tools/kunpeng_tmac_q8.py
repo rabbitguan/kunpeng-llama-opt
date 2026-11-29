@@ -343,6 +343,7 @@ def build_and_check(args, frozen, manifest):
             if (args.out / (a + "-q4.bin")).read_bytes() != (args.out / (b + "-q4.bin")).read_bytes():
                 raise ValueError("New Q8 switch changed the Q4 operator")
     model_results = []
+    gate_failures = []
     for index, model in enumerate(args.model):
         checksum = latest.digest(model)
         for threads in args.threads:
@@ -391,26 +392,32 @@ def build_and_check(args, frozen, manifest):
                         "flash_attn": flash, "history": history, "mode": name, "dispatch": observed[name], "steps": rows})
                     latest.write(args.out / "model-correctness.json", model_results)
                     if any(row["status"] != "pass" for row in rows):
-                        raise ValueError("Combined model logits gate failed")
+                        gate_failures.append({"model": str(model), "threads": threads, "flash_attn": flash,
+                            "history": history, "mode": name, "failed_steps": [row["step"] for row in rows if row["status"] != "pass"]})
+                        print(f"Logits gate failed: model {index}, t{threads}, fa{int(flash)}, history={history}, {name}; continuing independent checks", flush=True)
         if latest.digest(model) != checksum:
             raise ValueError("Model changed during checks")
     manifest.update(status="operators_and_model_smoke_pass" if args.model else "operators_pass_models_pending",
-        models_checked=len(args.model), binaries_sha256={name: latest.digest(build / name) for name in
+        model_gate_failures=gate_failures, models_checked=len(args.model), binaries_sha256={name: latest.digest(build / name) for name in
             ("bin/llama-bench", "test-q8-single-token-logits", "tmac-combined-check")})
+    if gate_failures:
+        manifest["status"] = "model_logits_failed"
     latest.write(args.out / "manifest.json", manifest)
     if getattr(args, "benchmark", False):
         benchmark(args, manifest, env)
+    if gate_failures:
+        raise ValueError("Combined model logits gate failed; independent results are saved and failed modes were not timed")
 
 
 def benchmark(args, manifest, env):
-    if manifest["status"] != "operators_and_model_smoke_pass":
-        raise ValueError("Model correctness must pass before benchmarks")
+    if manifest["status"] not in ("operators_and_model_smoke_pass", "model_logits_failed"):
+        raise ValueError("Model correctness must finish before benchmarks")
     correctness = json.loads((args.out / "model-correctness.json").read_text())
     configured = modes(getattr(args, "optimize", False))
     profile = manifest["profile"]
     manifest.update(benchmark_reference="corrected_kunpeng", benchmark_threads=args.threads, benchmark_cases=args.cases,
         benchmark_scope="full" if set(args.threads) == {1, 16, 32} and set(args.cases) == set(latest.CASES) else "subset",
-        benchmark_model_modes={})
+        benchmark_model_modes={}, benchmark_excluded_modes={})
     records = []
     for model_index, model in enumerate(args.model):
         checks = [row for row in correctness if row["model"] == str(model)]
@@ -422,7 +429,23 @@ def benchmark(args, manifest, env):
             variants = [name for name in ("off", "q8", "q8_gemv") if name in configured]
         else:
             variants = list(configured)
+        required = {(flash, history) for flash, history in ((True, 0), (False, 0), (True, 1024))}
+        excluded = []
+        for mode in variants:
+            selected = [row for row in checks if row["mode"] == mode]
+            for threads in args.threads:
+                completed = {(row["flash_attn"], row.get("history", 0)) for row in selected if row["threads"] == threads and len(row["steps"]) == 9}
+                if not required.issubset(completed):
+                    raise ValueError("Complete short and long-context correctness is required before timing")
+            if any(step["status"] != "pass" for row in selected for step in row["steps"]):
+                excluded.append(mode)
+        if "off" in excluded:
+            raise ValueError("Benchmark reference failed model correctness")
+        variants = [mode for mode in variants if mode not in excluded]
+        manifest["benchmark_excluded_modes"][str(model)] = excluded
         manifest["benchmark_model_modes"][str(model)] = variants
+        if excluded:
+            print(f"Excluded from all timing for {model.name}: {', '.join(excluded)}; model logits gate failed", flush=True)
         latest.write(args.out / "manifest.json", manifest)
         expected_hashes = {row["model_sha256"] for row in checks}
         if expected_hashes != {latest.digest(model)}:
@@ -468,11 +491,13 @@ def benchmark(args, manifest, env):
     for row in records:
         reference = next(value for value in records if value["model"] == row["model"] and value["case"] == row["case"] and value["threads"] == row["threads"] and value["mode"] == "off")
         previous_mode = {"tmac_hybrid": "tmac", "q8_gemv": "q8", "optimized": "both"}.get(row["mode"], "off")
-        previous = next(value for value in records if value["model"] == row["model"] and value["case"] == row["case"] and value["threads"] == row["threads"] and value["mode"] == previous_mode)
+        previous = next((value for value in records if value["model"] == row["model"] and value["case"] == row["case"] and value["threads"] == row["threads"] and value["mode"] == previous_mode), None)
         comparison.append(dict(row, over_corrected_kunpeng=float(row["avg_tps"]) / float(reference["avg_tps"]),
-            previous_mode=previous_mode, over_previous_optimization=float(row["avg_tps"]) / float(previous["avg_tps"])))
+            previous_mode=previous_mode, over_previous_optimization=float(row["avg_tps"]) / float(previous["avg_tps"]) if previous else None))
     latest.write(args.out / "benchmark-comparison.json", comparison)
-    manifest["status"] = "operators_models_and_benchmarks_pass"
+    partial = any(manifest["benchmark_excluded_modes"].values()) or bool(manifest.get("model_gate_failures"))
+    manifest["benchmark_status"] = "passed_modes_only" if partial else "all_passed"
+    manifest["status"] = "model_logits_failed" if partial else "operators_models_and_benchmarks_pass"
     latest.write(args.out / "manifest.json", manifest)
 
 
