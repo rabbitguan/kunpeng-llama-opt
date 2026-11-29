@@ -1,0 +1,570 @@
+diff --git a/ggml/src/ggml-cpu/ggml-cpu.c b/ggml/src/ggml-cpu/ggml-cpu.c
+index 4954187..3779612 100644
+--- a/ggml/src/ggml-cpu/ggml-cpu.c
++++ b/ggml/src/ggml-cpu/ggml-cpu.c
+@@ -197,6 +197,10 @@ typedef pthread_t ggml_thread_t;
+ #include <TargetConditionals.h>
+ #endif
+
++// Set during CPU initialization. Keep the existing path as the default for A/B tests.
++static bool q8_0_single_token_dot = false;
++static bool q8_0_single_token_dot_trace = false;
++
+ static const struct ggml_type_traits_cpu type_traits_cpu[GGML_TYPE_COUNT] = {
+     [GGML_TYPE_F32] = {
+         .vec_dot                  = (ggml_vec_dot_t) ggml_vec_dot_f32,
+@@ -1597,7 +1601,12 @@ static void ggml_compute_forward_mul_mat(
+     enum ggml_type           const vec_dot_type         = type_traits_cpu[src0->type].vec_dot_type;
+     ggml_from_float_t        const from_float           = type_traits_cpu[vec_dot_type].from_float;
+     int64_t                  const vec_dot_num_rows     = type_traits_cpu[src0->type].nrows;
+-    bool                     const is_matmul_valid      = type_traits_cpu[src0->type].is_matmul_valid;
++    const bool f16_precise = src0->type == GGML_TYPE_F16 && ggml_get_op_params_i32(dst, 0) == GGML_PREC_F32;
++    // The FP16 packed GEMM uses half accumulation and assumes dense, unbatched matrices.
++    const bool f16_strided = src0->type == GGML_TYPE_F16 &&
++        (!ggml_is_contiguous(src0) || ne02 != 1 || ne03 != 1 || ne12 != 1 || ne13 != 1 ||
++         (src1->type == vec_dot_type && !ggml_is_contiguous(src1)));
++    const bool is_matmul_valid = type_traits_cpu[src0->type].is_matmul_valid && !f16_precise && !f16_strided;
+
+     GGML_ASSERT(ne0 == ne01);
+     GGML_ASSERT(ne1 == ne11);
+@@ -1625,7 +1634,7 @@ static void ggml_compute_forward_mul_mat(
+
+     const bool src1_cont = ggml_is_contiguous(src1);
+
+-    if (src1_cont) {
++    if (src1_cont && !f16_precise) {
+         for (int64_t i13 = 0; i13 < ne13; i13++)
+             for (int64_t i12 = 0; i12 < ne12; i12++)
+                 if (!llamafile_sgemm(params,
+@@ -1690,7 +1699,7 @@ UseGgmlGemm1:;
+     ggml_barrier(params->threadpool);
+
+ #if GGML_USE_LLAMAFILE
+-    if (src1->type != vec_dot_type) {
++    if (src1->type != vec_dot_type && !f16_precise) {
+         const void* wdata = (src1->type == vec_dot_type) ? src1->data : params->wdata;
+         const size_t row_size = ggml_row_size(vec_dot_type, ne10);
+
+@@ -1718,6 +1727,7 @@ UseGgmlGemm2:;
+
+     // This is the size of the rest of the dimensions of the result
+     const int64_t nr1 = ne1 * ne2 * ne3;
++    const bool use_q8_0_dot = q8_0_single_token_dot && src0->type == GGML_TYPE_Q8_0 && nr1 == 1;
+
+     // Now select a reasonable chunk size.
+     int chunk_size = 16;
+@@ -1864,7 +1874,15 @@ UseGgmlGemm2:;
+             const int64_t ir1_start = dr1 * ith1;
+             const int64_t ir1_end = MIN(ir1_start + dr1, nr1);
+
+-            if (src0->type == GGML_TYPE_F32 /* && !ggml_is_contiguous(dst->src[1]) */) {
++            if (use_q8_0_dot) {
++                if (q8_0_single_token_dot_trace) {
++                    static atomic_flag reported = ATOMIC_FLAG_INIT;
++                    if (!atomic_flag_test_and_set(&reported)) {
++                        GGML_LOG_INFO("ggml-cpu: Q8_0 single-token dot path selected\n");
++                    }
++                }
++                ggml_compute_forward_mul_mat_one_chunk(params, dst, src0->type, 1, ir0_start, ir0_end, ir1_start, ir1_end);
++            } else if (src0->type == GGML_TYPE_F32 /* && !ggml_is_contiguous(dst->src[1]) */) {
+                 compute_forward_mul_mat_one_chunk_matmul_kernel_fp32(params, dst, src0->type, ir0_start, ir0_end, ir1_start, ir1_end);
+             } else {
+                 compute_forward_mul_mat_one_chunk_matmul_kernel(params, dst, src0->type, ir0_start, ir0_end, ir1_start, ir1_end);
+@@ -3992,6 +4010,10 @@ void ggml_cpu_init(void) {
+     static bool is_first_call = true;
+
+     if (is_first_call) {
++        const char * q8_0_dot = getenv("GGML_Q8_0_SINGLE_TOKEN_DOT");
++        q8_0_single_token_dot_trace = q8_0_dot != NULL && strcmp(q8_0_dot, "trace") == 0;
++        q8_0_single_token_dot = q8_0_single_token_dot_trace || (q8_0_dot != NULL && strcmp(q8_0_dot, "1") == 0);
++
+         // initialize GELU, Quick GELU, SILU and EXP F32 tables
+         {
+             const uint64_t t_start = ggml_time_us(); UNUSED(t_start);
+diff --git a/ggml/src/ggml-cpu/vec.cpp b/ggml/src/ggml-cpu/vec.cpp
+index 8014c87..dd64ec7 100644
+--- a/ggml/src/ggml-cpu/vec.cpp
++++ b/ggml/src/ggml-cpu/vec.cpp
+@@ -203,103 +203,25 @@ void ggml_vec_dot_f16(int n, float * GGML_RESTRICT s, size_t bs, ggml_fp16_t * G
+     GGML_UNUSED(by);
+     GGML_UNUSED(bs);
+
+-    // NEON optimized path: process 64 fp16 elements at a time with 8 NEON registers
+-    // Software pipeline to hide load latency
+-    const int np = (n & ~((1 << 6) - 1)); // 64-element aligned
+-
+-    float16x8_t acc0 = vdupq_n_f16(0);
+-    float16x8_t acc1 = vdupq_n_f16(0);
+-    float16x8_t acc2 = vdupq_n_f16(0);
+-    float16x8_t acc3 = vdupq_n_f16(0);
+-    float16x8_t acc4 = vdupq_n_f16(0);
+-    float16x8_t acc5 = vdupq_n_f16(0);
+-    float16x8_t acc6 = vdupq_n_f16(0);
+-    float16x8_t acc7 = vdupq_n_f16(0);
+-
+-    // Pre-load first 64 elements
+-    float16x8_t ax0 = vld1q_f16((const __fp16 *)(x + 0));
+-    float16x8_t ax1 = vld1q_f16((const __fp16 *)(x + 8));
+-    float16x8_t ax2 = vld1q_f16((const __fp16 *)(x + 16));
+-    float16x8_t ax3 = vld1q_f16((const __fp16 *)(x + 24));
+-    float16x8_t ax4 = vld1q_f16((const __fp16 *)(x + 32));
+-    float16x8_t ax5 = vld1q_f16((const __fp16 *)(x + 40));
+-    float16x8_t ax6 = vld1q_f16((const __fp16 *)(x + 48));
+-    float16x8_t ax7 = vld1q_f16((const __fp16 *)(x + 56));
+-
+-    float16x8_t ay0 = vld1q_f16((const __fp16 *)(y + 0));
+-    float16x8_t ay1 = vld1q_f16((const __fp16 *)(y + 8));
+-    float16x8_t ay2 = vld1q_f16((const __fp16 *)(y + 16));
+-    float16x8_t ay3 = vld1q_f16((const __fp16 *)(y + 24));
+-    float16x8_t ay4 = vld1q_f16((const __fp16 *)(y + 32));
+-    float16x8_t ay5 = vld1q_f16((const __fp16 *)(y + 40));
+-    float16x8_t ay6 = vld1q_f16((const __fp16 *)(y + 48));
+-    float16x8_t ay7 = vld1q_f16((const __fp16 *)(y + 56));
+-
+-    int i = 64;
+-    for (; i < np; i += 64) {
+-        // Software pipeline: compute with previous data, load next
+-        acc0 = vfmaq_f16(acc0, ax0, ay0);
+-        ax0 = vld1q_f16((const __fp16 *)(x + i + 0));
+-        ay0 = vld1q_f16((const __fp16 *)(y + i + 0));
+-
+-        acc1 = vfmaq_f16(acc1, ax1, ay1);
+-        ax1 = vld1q_f16((const __fp16 *)(x + i + 8));
+-        ay1 = vld1q_f16((const __fp16 *)(y + i + 8));
+-
+-        acc2 = vfmaq_f16(acc2, ax2, ay2);
+-        ax2 = vld1q_f16((const __fp16 *)(x + i + 16));
+-        ay2 = vld1q_f16((const __fp16 *)(y + i + 16));
+-
+-        acc3 = vfmaq_f16(acc3, ax3, ay3);
+-        ax3 = vld1q_f16((const __fp16 *)(x + i + 24));
+-        ay3 = vld1q_f16((const __fp16 *)(y + i + 24));
+-
+-        acc4 = vfmaq_f16(acc4, ax4, ay4);
+-        ax4 = vld1q_f16((const __fp16 *)(x + i + 32));
+-        ay4 = vld1q_f16((const __fp16 *)(y + i + 32));
+-
+-        acc5 = vfmaq_f16(acc5, ax5, ay5);
+-        ax5 = vld1q_f16((const __fp16 *)(x + i + 40));
+-        ay5 = vld1q_f16((const __fp16 *)(y + i + 40));
+-
+-        acc6 = vfmaq_f16(acc6, ax6, ay6);
+-        ax6 = vld1q_f16((const __fp16 *)(x + i + 48));
+-        ay6 = vld1q_f16((const __fp16 *)(y + i + 48));
+-
+-        acc7 = vfmaq_f16(acc7, ax7, ay7);
+-        ax7 = vld1q_f16((const __fp16 *)(x + i + 56));
+-        ay7 = vld1q_f16((const __fp16 *)(y + i + 56));
++    // FP16 operands can yield a dot product larger than the FP16 range.
++    // Widen before multiplying and keep all partial sums in FP32.
++    int i = 0;
++    float sum = 0.0f;
++#if defined(__ARM_NEON) && defined(__aarch64__)
++    float32x4_t sum_lo = vdupq_n_f32(0.0f);
++    float32x4_t sum_hi = vdupq_n_f32(0.0f);
++    for (; i + 7 < n; i += 8) {
++        const float16x8_t a = vld1q_f16((const __fp16 *) (x + i));
++        const float16x8_t b = vld1q_f16((const __fp16 *) (y + i));
++        sum_lo = vfmaq_f32(sum_lo, vcvt_f32_f16(vget_low_f16(a)), vcvt_f32_f16(vget_low_f16(b)));
++        sum_hi = vfmaq_f32(sum_hi, vcvt_f32_f16(vget_high_f16(a)), vcvt_f32_f16(vget_high_f16(b)));
+     }
+-
+-    // Epilogue: process last block (already loaded, no more loads)
+-    acc0 = vfmaq_f16(acc0, ax0, ay0);
+-    acc1 = vfmaq_f16(acc1, ax1, ay1);
+-    acc2 = vfmaq_f16(acc2, ax2, ay2);
+-    acc3 = vfmaq_f16(acc3, ax3, ay3);
+-    acc4 = vfmaq_f16(acc4, ax4, ay4);
+-    acc5 = vfmaq_f16(acc5, ax5, ay5);
+-    acc6 = vfmaq_f16(acc6, ax6, ay6);
+-    acc7 = vfmaq_f16(acc7, ax7, ay7);
+-
+-    // Horizontal sum: sum all 8 acc vectors into one scalar
+-    float16x8_t sum = vpaddq_f16(acc0, acc1);
+-    float16x8_t sum2 = vpaddq_f16(acc2, acc3);
+-    float16x8_t sum3 = vpaddq_f16(acc4, acc5);
+-    float16x8_t sum4 = vpaddq_f16(acc6, acc7);
+-    sum = vpaddq_f16(sum, sum2);
+-    sum3 = vpaddq_f16(sum3, sum4);
+-    sum = vpaddq_f16(sum, sum3);
+-    // Now sum has 8 partial sums, need one more step
+-    float32_t r0 = vaddvq_f32(vcvt_f32_f16(vget_low_f16(sum))) +
+-                   vaddvq_f32(vcvt_f32_f16(vget_high_f16(sum)));
+-    ggml_float sumf = (ggml_float)r0;
+-
+-    // leftovers (0-63 elements)
+-    for (int i2 = np; i2 < n; ++i2) {
+-        sumf += (ggml_float)(GGML_FP16_TO_FP32(x[i2])*GGML_FP16_TO_FP32(y[i2]));
++    sum = vaddvq_f32(vaddq_f32(sum_lo, sum_hi));
++#endif
++    for (; i < n; ++i) {
++        sum += GGML_FP16_TO_FP32(x[i]) * GGML_FP16_TO_FP32(y[i]);
+     }
+-
+-    *s = (float)sumf;
++    *s = sum;
+ }
+
+ float16x8_t svget_neonq_f16(svfloat16_t sve_vec) {
+diff --git a/tests/test-q8-single-token-logits.cpp b/tests/test-q8-single-token-logits.cpp
+new file mode 100644
+index 0000000..39f2a3c
+--- /dev/null
++++ b/tests/test-q8-single-token-logits.cpp
+@@ -0,0 +1,217 @@
++#include "llama.h"
++
++#include <array>
++#include <cmath>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <fstream>
++#include <memory>
++
++struct nan_trace {
++    int step = 0;
++    bool found = false;
++    bool scores_reported = false;
++};
++
++static float tensor_value(const ggml_tensor * tensor, int64_t i0, int64_t i1, int64_t i2, int64_t i3) {
++    const auto * entry = static_cast<const char *>(tensor->data) +
++            i0 * tensor->nb[0] + i1 * tensor->nb[1] + i2 * tensor->nb[2] + i3 * tensor->nb[3];
++    return tensor->type == GGML_TYPE_F32 ? *reinterpret_cast<const float *>(entry) :
++            ggml_fp16_to_fp32(*reinterpret_cast<const ggml_fp16_t *>(entry));
++}
++
++static bool is_host_float(const ggml_tensor * tensor) {
++    return tensor && tensor->data && tensor->buffer && ggml_backend_buffer_is_host(tensor->buffer) &&
++           (tensor->type == GGML_TYPE_F32 || tensor->type == GGML_TYPE_F16);
++}
++
++static void report_input(const ggml_tensor * tensor, const char * role, int64_t mask_rows = 0) {
++    if (!is_host_float(tensor)) {
++        return;
++    }
++    if (mask_rows > tensor->ne[1]) {
++        std::fprintf(stderr, "attention_input role=%s has fewer rows than queries\n", role);
++        return;
++    }
++    int64_t nan = 0, pos_inf = 0, neg_inf = 0, empty_rows = 0;
++    int64_t first_visible = 0, last_visible = 0;
++    float abs_max = 0;
++    const int64_t rows = mask_rows ? mask_rows : tensor->ne[1];
++    for (int64_t i3 = 0; i3 < tensor->ne[3]; ++i3) {
++        for (int64_t i2 = 0; i2 < tensor->ne[2]; ++i2) {
++            for (int64_t i1 = 0; i1 < rows; ++i1) {
++                int64_t finite = 0;
++                for (int64_t i0 = 0; i0 < tensor->ne[0]; ++i0) {
++                    const float value = tensor_value(tensor, i0, i1, i2, i3);
++                    if (std::isnan(value)) {
++                        ++nan;
++                    } else if (std::isinf(value)) {
++                        if (value > 0) {
++                            ++pos_inf;
++                        } else {
++                            ++neg_inf;
++                        }
++                    } else {
++                        ++finite;
++                        abs_max = std::fmax(abs_max, std::fabs(value));
++                    }
++                }
++                if (mask_rows && i3 == 0 && i2 == 0) {
++                    empty_rows += finite == 0;
++                    first_visible = i1 == 0 ? finite : first_visible;
++                    last_visible = finite;
++                }
++            }
++        }
++    }
++    std::fprintf(stderr, "attention_input role=%s type=%s nan=%lld pos_inf=%lld neg_inf=%lld max_abs_finite=%.6g\n",
++            role, ggml_type_name(tensor->type), (long long) nan, (long long) pos_inf, (long long) neg_inf, abs_max);
++    if (mask_rows) {
++        std::fprintf(stderr, "attention_mask query_rows=%lld key_columns=%lld empty_rows=%lld first_visible=%lld last_visible=%lld\n",
++                (long long) rows, (long long) tensor->ne[0], (long long) empty_rows,
++                (long long) first_visible, (long long) last_visible);
++    }
++}
++
++static bool trace_first_nan(ggml_tensor * tensor, bool ask, void * user_data) {
++    auto & trace = *static_cast<nan_trace *>(user_data);
++    if (ask) {
++        return !trace.found && is_host_float(tensor);
++    }
++
++    // The allocator can reuse the score buffer for the softmax output.
++    if (!trace.scores_reported && tensor->op == GGML_OP_MUL_MAT && tensor->src[0] &&
++            std::strncmp(tensor->src[0]->name, "cache_k_", 8) == 0) {
++        report_input(tensor, "scores_before_softmax");
++        trace.scores_reported = true;
++    }
++
++    for (int64_t i3 = 0; i3 < tensor->ne[3]; ++i3) {
++        for (int64_t i2 = 0; i2 < tensor->ne[2]; ++i2) {
++            for (int64_t i1 = 0; i1 < tensor->ne[1]; ++i1) {
++                for (int64_t i0 = 0; i0 < tensor->ne[0]; ++i0) {
++                    const float value = tensor_value(tensor, i0, i1, i2, i3);
++                    if (std::isnan(value)) {
++                        std::fprintf(stderr, "first_nan step=%d tensor=%s op=%s shape=%lld,%lld,%lld,%lld\n",
++                                trace.step, tensor->name, ggml_op_desc(tensor),
++                                (long long) tensor->ne[0], (long long) tensor->ne[1],
++                                (long long) tensor->ne[2], (long long) tensor->ne[3]);
++                        for (const auto * src : tensor->src) {
++                            if (src) {
++                                std::fprintf(stderr, "first_nan input=%s type=%s\n", src->name, ggml_type_name(src->type));
++                            }
++                        }
++                        if (tensor->op == GGML_OP_FLASH_ATTN_EXT) {
++                            report_input(tensor->src[0], "Q");
++                            report_input(tensor->src[1], "K");
++                            report_input(tensor->src[2], "V");
++                            report_input(tensor->src[3], "mask", tensor->ne[2]);
++                        } else if (tensor->op == GGML_OP_SOFT_MAX) {
++                            if (!trace.scores_reported && tensor->src[0] && tensor->src[0]->data != tensor->data) {
++                                report_input(tensor->src[0], "scores");
++                            }
++                            report_input(tensor->src[1], "mask", tensor->ne[1]);
++                        }
++                        trace.found = true;
++                        return true;
++                    }
++                }
++            }
++        }
++    }
++    return true;
++}
++
++// Dump the prefill logits and eight teacher-forced decode steps. Both paths
++// see the same tokens, even if a small logit difference changes the top token.
++int main(int argc, char ** argv) {
++    if (argc < 4) {
++        std::fprintf(stderr, "Usage: %s model.gguf threads output.f32 [--no-flash-attn] [--trace-nan] [--kv-f32]\n", argv[0]);
++        return 2;
++    }
++    bool flash_attn = true;
++    bool trace_nan = false;
++    bool kv_f32 = false;
++    for (int i = 4; i < argc; ++i) {
++        if (std::strcmp(argv[i], "--no-flash-attn") == 0) {
++            flash_attn = false;
++        } else if (std::strcmp(argv[i], "--trace-nan") == 0) {
++            trace_nan = true;
++        } else if (std::strcmp(argv[i], "--kv-f32") == 0) {
++            kv_f32 = true;
++        } else {
++            std::fprintf(stderr, "Unknown option: %s\n", argv[i]);
++            return 2;
++        }
++    }
++    if (kv_f32 && flash_attn) {
++        std::fprintf(stderr, "Use --no-flash-attn with --kv-f32 to avoid K/V casting before attention.\n");
++        return 2;
++    }
++    const int threads = std::atoi(argv[2]);
++    if (threads < 1) {
++        return 2;
++    }
++
++    llama_backend_init();
++    auto mparams = llama_model_default_params();
++    mparams.n_gpu_layers = 0;
++    const std::unique_ptr<llama_model, decltype(&llama_model_free)> model(
++            llama_model_load_from_file(argv[1], mparams), llama_model_free);
++    if (!model) {
++        return 1;
++    }
++
++    auto params = llama_context_default_params();
++    params.n_ctx = params.n_batch = params.n_ubatch = 512;
++    params.n_threads = params.n_threads_batch = threads;
++    params.flash_attn = flash_attn;
++    params.type_k = params.type_v = kv_f32 ? GGML_TYPE_F32 : GGML_TYPE_F16;
++    nan_trace trace;
++    if (trace_nan) {
++        params.cb_eval = trace_first_nan;
++        params.cb_eval_user_data = &trace;
++    }
++    const std::unique_ptr<llama_context, decltype(&llama_free)> ctx(
++            llama_init_from_model(model.get(), params), llama_free);
++    if (!ctx) {
++        return 1;
++    }
++
++    const auto * vocab = llama_model_get_vocab(model.get());
++    constexpr char text[] = "A CPU performs matrix multiplication one block at a time. "
++                            "Reuse of stationary weights can improve throughput for many inputs. "
++                            "For a single input, a direct dot product can be more efficient.";
++    std::array<llama_token, 128> tokens{};
++    const int n = llama_tokenize(vocab, text, sizeof(text) - 1, tokens.data(), tokens.size(), true, false);
++    constexpr int decode_steps = 8;
++    if (n <= decode_steps + 1) {
++        std::fprintf(stderr, "Failed to tokenize the fixed input.\n");
++        return 1;
++    }
++    const int prompt = n - decode_steps;
++    std::fprintf(stderr, "logits_probe prompt_tokens=%d vocab=%d flash_attn=%d trace_nan=%d kv=%s\n",
++            prompt, llama_vocab_n_tokens(vocab), flash_attn, trace_nan, ggml_type_name(params.type_k));
++    std::ofstream output(argv[3], std::ios::binary);
++    if (!output) {
++        return 1;
++    }
++
++    for (int i = 0; i <= decode_steps; ++i) {
++        trace.step = i;
++        const int start = i == 0 ? 0 : prompt + i - 1;
++        const int length = i == 0 ? prompt : 1;
++        if (llama_decode(ctx.get(), llama_batch_get_one(tokens.data() + start, length)) != 0) {
++            std::fprintf(stderr, "Decode failed at step %d.\n", i);
++            return 1;
++        }
++        const float * logits = llama_get_logits_ith(ctx.get(), -1);
++        if (logits == nullptr) {
++            return 1;
++        }
++        output.write(reinterpret_cast<const char *>(logits), llama_vocab_n_tokens(vocab) * sizeof(float));
++    }
++    output.close();
++    return output ? 0 : 1;
++}
+diff --git a/tests/test-sdpa-f16q80-opt.cpp b/tests/test-sdpa-f16q80-opt.cpp
+index e66dd23..8b2837c 100644
+--- a/tests/test-sdpa-f16q80-opt.cpp
++++ b/tests/test-sdpa-f16q80-opt.cpp
+@@ -178,7 +178,7 @@ static std::vector<float> run_mul_mat(ggml_type wtype,
+         int n_threads) {
+     const size_t mem_base = ggml_tensor_overhead() * 16 + ggml_graph_overhead();
+     // allow headroom for quantized weights + activation buffers
+-    const size_t mem = mem_base + ggml_row_size(wtype, M) * K + M * K * sizeof(float);
++    const size_t mem = mem_base + ggml_row_size(wtype, K) * M + M * K * sizeof(float);
+     ggml_init_params params = { mem, nullptr, false };
+     ggml_context * ctx = ggml_init(params);
+     GGML_ASSERT(ctx != nullptr);
+@@ -262,7 +262,124 @@ static std::vector<float> run_mul_mat(ggml_type wtype,
+         failures += !ok;                                                          \
+     } while (0)
+
+-int main(void) {
++static int test_f16_attention_range() {
++    constexpr int dim = 128, q_heads = 4, kv_heads = 2, queries = 3, keys = 4;
++    ggml_cpu_init();
++    ggml_init_params params = { ggml_graph_overhead() + 128 * 1024, nullptr, false };
++    ggml_context * ctx = ggml_init(params);
++    GGML_ASSERT(ctx != nullptr);
++
++    // Store heads adjacent within each token, as in the Qwen2 KV cache.
++    auto * q = ggml_new_tensor_3d(ctx, GGML_TYPE_F32, dim, q_heads, queries);
++    auto * k = ggml_new_tensor_3d(ctx, GGML_TYPE_F16, dim, kv_heads, keys);
++    auto * v = ggml_new_tensor_3d(ctx, GGML_TYPE_F16, dim, kv_heads, keys);
++    auto * mask = ggml_new_tensor_2d(ctx, GGML_TYPE_F16, keys, GGML_KQ_MASK_PAD);
++    auto * q_data = static_cast<float *>(q->data);
++    auto * k_data = static_cast<ggml_fp16_t *>(k->data);
++    auto * v_data = static_cast<ggml_fp16_t *>(v->data);
++    auto * mask_data = static_cast<ggml_fp16_t *>(mask->data);
++    for (int t = 0; t < queries; ++t) {
++        for (int h = 0; h < q_heads; ++h) {
++            for (int i = 0; i < dim; ++i) {
++                q_data[(t * q_heads + h) * dim + i] = 80 + 4 * h;
++            }
++        }
++    }
++    for (int t = 0; t < keys; ++t) {
++        for (int h = 0; h < kv_heads; ++h) {
++            for (int i = 0; i < dim; ++i) {
++                k_data[(t * kv_heads + h) * dim + i] = ggml_fp32_to_fp16(160 + 8 * t + 16 * h);
++                v_data[(t * kv_heads + h) * dim + i] = ggml_fp32_to_fp16(t + 8 * h + i % 7);
++            }
++        }
++    }
++    for (int t = 0; t < GGML_KQ_MASK_PAD; ++t) {
++        for (int j = 0; j < keys; ++j) {
++            mask_data[t * keys + j] = ggml_fp32_to_fp16(t < queries && j <= t ? 0.0f : -INFINITY);
++        }
++    }
++
++    q = ggml_permute(ctx, q, 0, 2, 1, 3);
++    k = ggml_permute(ctx, k, 0, 2, 1, 3);
++    v = ggml_permute(ctx, v, 0, 2, 1, 3);
++    auto * scores = ggml_mul_mat(ctx, k, q);
++    ggml_mul_mat_set_prec(scores, GGML_PREC_F32);
++    auto * strided_scores = ggml_mul_mat(ctx, k, q);
++    auto * flash = ggml_flash_attn_ext(ctx, q, k, v, mask, 0.125f, 0.0f, 0.0f);
++    ggml_flash_attn_ext_set_prec(flash, GGML_PREC_F32);
++    auto * graph = ggml_new_graph(ctx);
++    ggml_build_forward_expand(graph, scores);
++    ggml_build_forward_expand(graph, strided_scores);
++    ggml_build_forward_expand(graph, flash);
++    GGML_ASSERT(ggml_graph_compute_with_ctx(ctx, graph, 4) == GGML_STATUS_SUCCESS);
++
++    const auto * got_scores = static_cast<const float *>(scores->data);
++    const auto * got_strided_scores = static_cast<const float *>(strided_scores->data);
++    const auto * got_flash = static_cast<const float *>(flash->data);
++    for (int h = 0; h < q_heads; ++h) {
++        const int kv_head = h / (q_heads / kv_heads);
++        for (int t = 0; t < queries; ++t) {
++            for (int j = 0; j < keys; ++j) {
++                const float expected = dim * (80 + 4 * h) * (160 + 8 * j + 16 * kv_head);
++                const int offset = (h * queries + t) * keys + j;
++                GGML_ASSERT(got_scores[offset] == expected && got_strided_scores[offset] == expected);
++            }
++            // Scores differ by thousands, so all probability is on the last visible key.
++            for (int i = 0; i < dim; ++i) {
++                GGML_ASSERT(got_flash[(t * q_heads + h) * dim + i] == t + 8 * kv_head + i % 7);
++            }
++        }
++    }
++    ggml_free(ctx);
++    puts("F16 KV attention: FP32 KQ range, causal mask and GQA strides passed.");
++    return 0;
++}
++
++static int test_q8_single_token() {
++    ggml_cpu_init();
++    const auto quantize_activation = ggml_get_type_traits_cpu(GGML_TYPE_Q8_0)->from_float;
++    const auto dequantize = ggml_get_type_traits(GGML_TYPE_Q8_0)->to_float;
++    const struct { size_t m, n, k; int threads; } cases[] = {
++        {1536, 1, 1536, 1},
++        {1537, 1, 1536, 4}, // odd number of output rows, split across threads
++        {1536, 1, 8960, 4},
++        {1536, 8, 1536, 4}, // multi-token control
++    };
++
++    int failures = 0;
++    for (const auto & c : cases) {
++        std::vector<float> weights(c.m * c.k), activation(c.n * c.k), ref(c.m * c.n);
++        fill_float(weights.data(), weights.size(), -1, 1, 505);
++        fill_float(activation.data(), activation.size(), -1, 1, 606);
++        const auto got = run_mul_mat(GGML_TYPE_Q8_0, weights.data(), c.m, c.k, activation.data(), c.n, c.threads);
++
++        // Reference the same quantized inputs so quantization error does not mask dispatch errors.
++        const size_t row_size = ggml_row_size(GGML_TYPE_Q8_0, c.k);
++        std::vector<uint8_t> quantized(c.m * row_size);
++        ggml_quantize_chunk(GGML_TYPE_Q8_0, weights.data(), quantized.data(), 0, c.m, c.k, nullptr);
++        dequantize(quantized.data(), weights.data(), weights.size());
++        for (size_t i = 0; i < c.n; ++i) {
++            float * row = activation.data() + i * c.k;
++            quantize_activation(row, quantized.data(), c.k);
++            dequantize(quantized.data(), row, c.k);
++        }
++        reference_matmul(ref.data(), weights.data(), activation.data(), c.m, c.n, c.k);
++        const double err = nmse(ref.data(), got.data(), ref.size());
++        const bool ok = err < 1e-8;
++        printf("Q8_0 M=%zu N=%zu K=%zu threads=%d NMSE=%.3e %s\n",
++                c.m, c.n, c.k, c.threads, err, RESULT_STR[!ok]);
++        failures += !ok;
++    }
++    return failures == 0 ? 0 : 1;
++}
++
++int main(int argc, char ** argv) {
++    if (argc == 2 && strcmp(argv[1], "--f16-attention-range") == 0) {
++        return test_f16_attention_range();
++    }
++    if (argc == 2 && strcmp(argv[1], "--q8-single-token") == 0) {
++        return test_q8_single_token();
++    }
+     int failures = 0;
+
+     printf("=== fused SDPA (GGML_OP_FUSED_CPP_SDPA_EXT) ===\n");
