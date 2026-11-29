@@ -95,18 +95,25 @@ def compare_fused_rows(rows, counts):
     return result
 
 
-def compare_prefetch_rows(rows, counts, groups):
+def compare_candidate_rows(rows, counts, variant):
     indexed = {(row["variant"], row["rows"], row["threads"]): row for row in rows}
     result = []
     for threads in (1, 16, 32):
         for count in counts:
             baseline = indexed["fused", count, threads]
-            candidate = indexed["prefetched", count, threads]["median_graph_us"]
+            candidate = indexed[variant, count, threads]["median_graph_us"]
             native = indexed["native", count, threads]["median_graph_us"]
             result.append({"rows": count, "threads": threads, "weight_mode": baseline.get("weight_mode", "hot"),
-                           "prefetch_groups": groups, "unprefetched_us": baseline["median_graph_us"], "prefetched_us": candidate,
-                           "unprefetched_over_prefetched": baseline["median_graph_us"] / candidate, "native_over_prefetched": native / candidate})
+                           "candidate": variant, "fused_us": baseline["median_graph_us"], "candidate_us": candidate,
+                           "fused_over_candidate": baseline["median_graph_us"] / candidate, "native_over_candidate": native / candidate})
     return result
+
+
+def compare_prefetch_rows(rows, counts, groups):
+    return [{"rows": row["rows"], "threads": row["threads"], "weight_mode": row["weight_mode"], "prefetch_groups": groups,
+             "unprefetched_us": row["fused_us"], "prefetched_us": row["candidate_us"],
+             "unprefetched_over_prefetched": row["fused_over_candidate"], "native_over_prefetched": row["native_over_candidate"]}
+            for row in compare_candidate_rows(rows, counts, "prefetched")]
 
 
 def prefetched_backend_source(source, groups):
@@ -115,6 +122,14 @@ def prefetched_backend_source(source, groups):
     if groups not in (4, 8, 16, 32) or source.count(call) != 4 or source.count(marker) != 1:
         raise ValueError("Unrecognized prefetch source or distance")
     return source.replace(call, f"ggml_tmac::fused_prefetched<{groups}>(").replace(marker, f"consumer=%s tile_parts=%d prefetch_groups={groups}\\n")
+
+
+def k_blocked_backend_source(source, groups):
+    call = "ggml_tmac::fused("
+    marker = "consumer=%s tile_parts=%d\\n"
+    if groups not in (16, 32, 64) or source.count(call) != 4 or source.count(marker) != 1:
+        raise ValueError("Unrecognized K-block source or size")
+    return source.replace(call, f"ggml_tmac::fused_k_blocked<{groups}>(").replace(marker, f"consumer=%s tile_parts=%d k_block_groups={groups}\\n")
 
 
 def select_compilers(profile, clang_root):
@@ -260,6 +275,9 @@ def execute(args):
     prefetch_groups = getattr(args, "prefetch_groups", 0)
     if prefetch_groups and (not fused or prefetch_groups not in (4, 8, 16, 32)):
         raise ValueError("Prefetch requires fusion and a supported distance")
+    k_block_groups = getattr(args, "k_block_groups", 0)
+    if k_block_groups and (not fused or prefetch_groups or k_block_groups not in (16, 32, 64)):
+        raise ValueError("K blocking requires fusion, a supported size and no prefetch candidate")
     shape_name = getattr(args, "shape", "attention")
     shape = SHAPES[shape_name]
     stream_weights = getattr(args, "stream_weights", False)
@@ -269,7 +287,7 @@ def execute(args):
     hot_rows = []
     if block_rows is not None and (profile_stages or fused):
         raise ValueError("Row blocking cannot be combined with stage profiling or fusion")
-    candidates = (["blocked"] if block_rows is not None else []) + (["fused"] if fused else []) + (["prefetched"] if prefetch_groups else []) + (["profiled"] if profile_stages else [])
+    candidates = (["blocked"] if block_rows is not None else []) + (["fused"] if fused else []) + (["prefetched"] if prefetch_groups else []) + (["kblocked"] if k_block_groups else []) + (["profiled"] if profile_stages else [])
     variants = ["native", "tmac", *candidates]
     print(f"Operator shape: {shape_name}, K={shape[0]}, M={shape[1]}", flush=True)
     if stream_weights:
@@ -283,14 +301,16 @@ def execute(args):
                  "-DGGML_CCACHE=OFF", "-DGGML_OPENMP=ON", "-DGGML_CPU_REPACK=ON", "-DGGML_BLAS=OFF",
                  "-DGGML_CPU_KLEIDIAI=OFF", "-DLLAMA_CURL=OFF", f"-DLLAMA_SOURCE={source}",
                  f"-DGGML_TMAC={'ON' if backend == 'tmac' else 'OFF'}", *latest.tmac_package_flags(prefix)]
-        flags.append(f"-DTMAC_FUSED={'ON' if fused and variant in ('fused', 'prefetched', 'profiled') else 'OFF'}")
+        flags.append(f"-DTMAC_FUSED={'ON' if fused and variant in ('fused', 'prefetched', 'kblocked', 'profiled') else 'OFF'}")
         if variant in candidates:
             original = (source / "ggml/src/ggml-cpu/tmac/tmac.cpp").read_text()
-            if fused and variant in ("fused", "prefetched", "profiled"):
+            if fused and variant in ("fused", "prefetched", "kblocked", "profiled"):
                 modified = (ROOT / "ggml/src/ggml-cpu/tmac/tmac.cpp").read_text()
                 shutil.copy2(ROOT / "ggml/src/ggml-cpu/tmac/fused.h", args.out / "fused.h")
                 if prefetch_groups and variant != "fused":
                     modified = prefetched_backend_source(modified, prefetch_groups)
+                if k_block_groups and variant != "fused":
+                    modified = k_blocked_backend_source(modified, k_block_groups)
                 if variant == "profiled":
                     modified = profiled_backend_source(modified, fused=True)
             else:
@@ -318,7 +338,7 @@ def execute(args):
         if candidates and variant == "tmac":
             shutil.copy2(build / "compile_commands.json", args.out / "original-tmac-compile_commands.json")
             shutil.copy2(build / "CMakeCache.txt", args.out / "original-tmac-CMakeCache.txt")
-        if (variant == "fused" and (profile_stages or prefetch_groups)) or (variant == "prefetched" and profile_stages):
+        if (variant == "fused" and (profile_stages or prefetch_groups or k_block_groups)) or (variant in ("prefetched", "kblocked") and profile_stages):
             shutil.copy2(build / "compile_commands.json", args.out / f"{variant}-compile_commands.json")
             shutil.copy2(build / "CMakeCache.txt", args.out / f"{variant}-CMakeCache.txt")
         for threads in (1, 16, 32):
@@ -358,16 +378,20 @@ def execute(args):
             if backend == "tmac":
                 latest.dispatch(args.out / (name + ".log"), threads)
             expected_dispatch = rf"rows=1 threads={threads} kernel_N=1 .*consumer=fused" if stream_weights else rf"rows=7 threads={threads} kernel_N=2 .*consumer=fused"
-            if variant in ("fused", "prefetched") and not re.search(expected_dispatch, (args.out / (name + ".log")).read_text()):
+            if variant in ("fused", "prefetched", "kblocked") and not re.search(expected_dispatch, (args.out / (name + ".log")).read_text()):
                 raise ValueError("Requested fused consumer did not execute")
             if variant == "prefetched" and f"prefetch_groups={prefetch_groups}" not in (args.out / (name + ".log")).read_text():
                 raise ValueError("Requested prefetch consumer did not execute")
+            if variant == "kblocked" and f"k_block_groups={k_block_groups}" not in (args.out / (name + ".log")).read_text():
+                raise ValueError("Requested K-blocked consumer did not execute")
             if variant in candidates:
                 reference = "tmac"
-                if variant == "prefetched" or (variant == "profiled" and fused):
+                if variant in ("prefetched", "kblocked") or (variant == "profiled" and fused):
                     reference = "fused"
                 if variant == "profiled" and prefetch_groups:
                     reference = "prefetched"
+                if variant == "profiled" and k_block_groups:
+                    reference = "kblocked"
                 expected = args.out / f"{reference}-t{threads}.bin"
                 if data.stat().st_size != shape[1] * sum(counts) * 4 or data.read_bytes() != expected.read_bytes():
                     raise ValueError("Diagnostic backend changed output bytes")
@@ -378,7 +402,7 @@ def execute(args):
             for index, obj in enumerate(build.rglob("kernels.cc.o")):
                 with (args.out / f"kernels-{index}.asm").open("wb") as output:
                     subprocess.run([objdump, "-d", "-C", str(obj)], stdout=output, stderr=subprocess.STDOUT, check=True)
-        if objdump and variant in ("fused", "prefetched", "profiled"):
+        if objdump and variant in ("fused", "prefetched", "kblocked", "profiled"):
             for index, obj in enumerate(build.rglob(f"{variant}-backend.cpp.o")):
                 with (args.out / f"{variant}-backend-{index}.asm").open("wb") as output:
                     subprocess.run([objdump, "-d", "-C", str(obj)], stdout=output, stderr=subprocess.STDOUT, check=True)
@@ -387,11 +411,15 @@ def execute(args):
         latest.write(args.out / "fused-comparison.json", compare_fused_rows(rows, counts))
     if prefetch_groups:
         latest.write(args.out / "prefetch-comparison.json", compare_prefetch_rows(rows, counts, prefetch_groups))
+    if k_block_groups:
+        latest.write(args.out / "k-block-comparison.json", [{**row, "k_block_groups": k_block_groups} for row in compare_candidate_rows(rows, counts, "kblocked")])
     if stream_weights:
         if fused:
             latest.write(args.out / "hot-fused-comparison.json", compare_fused_rows(hot_rows, counts))
         if prefetch_groups:
             latest.write(args.out / "hot-prefetch-comparison.json", compare_prefetch_rows(hot_rows, counts, prefetch_groups))
+        if k_block_groups:
+            latest.write(args.out / "hot-k-block-comparison.json", [{**row, "k_block_groups": k_block_groups} for row in compare_candidate_rows(hot_rows, counts, "kblocked")])
         hot = {(row["variant"], row["threads"]): row["median_graph_us"] for row in hot_rows}
         latest.write(args.out / "working-set-comparison.json", [
             {"variant": row["variant"], "threads": row["threads"], "hot_us": hot[row["variant"], row["threads"]],
@@ -401,7 +429,8 @@ def execute(args):
         latest.write(args.out / "stage-profile.json", {"records": stages,
                      "shape": {"K": shape[0], "M": shape[1]},
                      "prefetch_groups": prefetch_groups,
-                     "scope": f"instrumented {'prefetched fused' if prefetch_groups else 'fused' if fused else 'original'} T-MAC, input conversion/LUT preparation, LUT barrier wait, consumption/output conversion",
+                     "k_block_groups": k_block_groups,
+                     "scope": f"instrumented {'K-blocked fused' if k_block_groups else 'prefetched fused' if prefetch_groups else 'fused' if fused else 'original'} T-MAC, input conversion/LUT preparation, LUT barrier wait, consumption/output conversion",
                      "limitations": ["stage maxima can come from different workers and must not be added as a total", "instrumented graph timing includes an added end barrier and logging; use uninstrumented controls for performance comparisons", f"ten samples per mode after {copies} verification computes and three warmups per mode"]})
     if block_rows is not None:
         indexed = {(row["variant"], row["rows"], row["threads"]): row for row in rows}
@@ -428,6 +457,8 @@ def execute(args):
                  "prefetch_groups": prefetch_groups, "prefetch_locality": 2 if prefetch_groups else None,
                  "prefetched_outputs_bitwise_equal": True if prefetch_groups else None,
                  "prefetched_backend_sha256": latest.digest(args.out / "prefetched-backend.cpp") if prefetch_groups else None,
+                 "k_block_groups": k_block_groups, "k_blocked_outputs_bitwise_equal": True if k_block_groups else None,
+                 "k_blocked_backend_sha256": latest.digest(args.out / "kblocked-backend.cpp") if k_block_groups else None,
                  "check_source_sha256": latest.digest(ROOT / "tmac_experiment/latest/check.cpp"),
                  "shape": {"name": shape_name, "K": shape[0], "M": shape[1]},
                  "stream_weights": stream_weights, "weight_copies": copies, "weight_working_set_bytes": copies * weight_bytes,
@@ -450,6 +481,7 @@ def main():
     parser.add_argument("--shape", choices=tuple(SHAPES), default="attention", help="select one actual Llama-3-8B projection shape")
     parser.add_argument("--stream-weights", action="store_true", help="compare single-row hot weights with a rotating weight set of at least 256 MiB in each process")
     parser.add_argument("--prefetch-groups", type=int, choices=(0, 4, 8, 16, 32), default=0, help="also compare an opt-in weight/scale prefetch consumer against unprefetched fusion; requires --fused")
+    parser.add_argument("--k-block-groups", type=int, choices=(0, 16, 32, 64), default=0, help="also compare K-blocked LUT reuse against ordinary fusion; requires --fused and excludes --prefetch-groups")
     args = parser.parse_args()
     if args.inspect_host:
         try:
@@ -466,6 +498,8 @@ def main():
         parser.error("--row-block cannot be combined with --profile-stages or --fused")
     if args.prefetch_groups and not args.fused:
         parser.error("--prefetch-groups requires --fused")
+    if args.k_block_groups and (not args.fused or args.prefetch_groups):
+        parser.error("--k-block-groups requires --fused and excludes --prefetch-groups")
     args.run, args.out = args.run.resolve(), args.out.resolve()
     if args.clang_root is not None:
         args.clang_root = args.clang_root.resolve()

@@ -81,12 +81,26 @@ static void check(int k, int mode, std::mt19937 & random) {
     check_prefetch(std::integral_constant<int, 8>{});
     check_prefetch(std::integral_constant<int, 16>{});
     check_prefetch(std::integral_constant<int, 32>{});
+    auto check_k_block = [&](auto groups) {
+        for (auto & values : outputs) std::fill(values.begin(), values.end(), 91);
+        ggml_tmac::fused_k_blocked<decltype(groups)::value>(k, packed.data() + 64, packed_scales.data() + 8, input);
+        for (int r = 0; r < Rows; ++r) {
+            if (std::memcmp(outputs[r].data(), full[r].data(), full[r].size() * sizeof(float))) {
+                throw std::runtime_error("K blocking changed outputs or canaries");
+            }
+        }
+    };
+    check_k_block(std::integral_constant<int, 16>{});
+    check_k_block(std::integral_constant<int, 32>{});
+    check_k_block(std::integral_constant<int, 64>{});
     const int boundaries[] = {0, 1, 3, 7, 8};
     for (int part = 0; part < 4; ++part) {
         const int begin = boundaries[part], end = boundaries[part + 1];
-        for (bool prefetched : {false, true}) {
+        for (int variant : {0, 1, 2}) {
             for (auto & values : outputs) std::fill(values.begin(), values.end(), 91);
-            if (prefetched) {
+            if (variant == 2) {
+                ggml_tmac::fused_k_blocked<32>(k, packed.data() + 64, packed_scales.data() + 8, input, begin, end);
+            } else if (variant == 1) {
                 ggml_tmac::fused_prefetched<8>(k, packed.data() + 64, packed_scales.data() + 8, input, begin, end);
             } else {
                 ggml_tmac::fused(k, packed.data() + 64, packed_scales.data() + 8, input, begin, end);

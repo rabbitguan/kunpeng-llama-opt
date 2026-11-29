@@ -70,9 +70,15 @@ inline void prepare(int groups, float16_t * input, int8_t * lut, float16_t * sca
     }
 }
 
+struct group_range {
+    int first;
+    int last;
+    float16_t * state;
+};
+
 // The frozen layout has 256 bit-plane entries for 64 output channels.
-template<int Rows, int PrefetchGroups = 0>
-inline void fused(int k, const uint8_t * weights, const float16_t * scales, const row (&input)[Rows], int block_begin = 0, int block_end = 8) {
+template<int Rows, int PrefetchGroups = 0, bool GroupRange = false>
+inline void fused(int k, const uint8_t * weights, const float16_t * scales, const row (&input)[Rows], int block_begin = 0, int block_end = 8, const group_range * range = nullptr) {
     static_assert(Rows == 1 || Rows == 2, "unsupported T-MAC row count");
     static_assert(PrefetchGroups >= 0 && PrefetchGroups <= 32, "unsupported prefetch distance");
     const uint8x16_t mask = vdupq_n_u8(15);
@@ -81,10 +87,14 @@ inline void fused(int k, const uint8_t * weights, const float16_t * scales, cons
         GGML_TMAC_UNROLL_ROWS
         for (int r = 0; r < Rows; ++r) {
             for (int plane = 0; plane < 4; ++plane) {
-                partial[r][plane] = vdupq_n_f16(0);
+                if constexpr (GroupRange) {
+                    partial[r][plane] = range->first ? vld1q_f16(range->state + ((block * Rows + r) * 4 + plane) * 8) : vdupq_n_f16(0);
+                } else {
+                    partial[r][plane] = vdupq_n_f16(0);
+                }
             }
         }
-        for (int group = 0; group < k / 32; ++group) {
+        for (int group = GroupRange ? range->first : 0; group < (GroupRange ? range->last : k / 32); ++group) {
             int16x8_t sums[Rows][4];
             const uint8_t * group_weights = weights + (size_t(block) * (k / 32) + group) * 128;
 #if defined(__GNUC__) || defined(__clang__)
@@ -149,6 +159,17 @@ inline void fused(int k, const uint8_t * weights, const float16_t * scales, cons
                 partial[r][3] = partial[r][3] + v3 * scale;
             }
         }
+        if constexpr (GroupRange) {
+            if (range->last < k / 32) {
+                GGML_TMAC_UNROLL_ROWS
+                for (int r = 0; r < Rows; ++r) {
+                    for (int plane = 0; plane < 4; ++plane) {
+                        vst1q_f16(range->state + ((block * Rows + r) * 4 + plane) * 8, partial[r][plane]);
+                    }
+                }
+                continue;
+            }
+        }
         GGML_TMAC_UNROLL_ROWS
         for (int r = 0; r < Rows; ++r) {
 #if defined(TMAC_HALF_STORAGE_FALLBACK)
@@ -169,6 +190,18 @@ inline void fused(int k, const uint8_t * weights, const float16_t * scales, cons
 template<int PrefetchGroups, int Rows>
 inline void fused_prefetched(int k, const uint8_t * weights, const float16_t * scales, const row (&input)[Rows], int block_begin = 0, int block_end = 8) {
     fused<Rows, PrefetchGroups>(k, weights, scales, input, block_begin, block_end);
+}
+
+template<int Groups, int Rows>
+inline void fused_k_blocked(int k, const uint8_t * weights, const float16_t * scales, const row (&input)[Rows], int block_begin = 0, int block_end = 8) {
+    static_assert(Groups == 16 || Groups == 32 || Groups == 64, "unsupported K block");
+    alignas(64) float16_t state[8 * Rows * 4 * 8];
+    // Save FP16 state between chunks without changing each output's group order.
+    for (int first = 0; first < k / 32; first += Groups) {
+        const int last = first + Groups < k / 32 ? first + Groups : k / 32;
+        const group_range range = {first, last, state};
+        fused<Rows, 0, true>(k, weights, scales, input, block_begin, block_end, &range);
+    }
 }
 
 } // namespace ggml_tmac

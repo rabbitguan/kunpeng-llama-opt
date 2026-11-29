@@ -286,7 +286,7 @@ class LatestTest(unittest.TestCase):
                 counts = (1,) if stream else (1, 7, 32)
                 if len(command) > index + 2:
                     Path(command[index + 2]).write_bytes(bytes(m * sum(counts) * 4))
-                factor = 0.9 if output.name.startswith("prefetched-") else 1.0
+                factor = 0.8 if output.name.startswith("kblocked-") else 0.9 if output.name.startswith("prefetched-") else 1.0
                 records = [{"rows": count, "threads": threads, "K": k, "M": m, "status": "pass",
                             "weight_mode": mode, "weight_copies": copies if mode == "stream" else 1,
                             "allocated_weight_copies": copies, "weight_working_set_bytes": weight_bytes * (copies if mode == "stream" else 1),
@@ -294,9 +294,11 @@ class LatestTest(unittest.TestCase):
                             "median_graph_us": (20.0 if mode == "stream" else 10.0) * factor} for count in counts for mode in (("hot", "stream") if stream else ("hot",))]
                 output.write_text("\n".join(json.dumps(row) for row in records))
                 log.write_text(f"tmac: packed tensor=w\ntmac: compute tensor=w threads={threads} kernel_N=1\n")
-                if output.name.startswith(("fused-", "prefetched-")):
+                if output.name.startswith(("fused-", "prefetched-", "kblocked-")):
                     with log.open("a") as log_stream:
                         marker = f" prefetch_groups={args.prefetch_groups}" if output.name.startswith("prefetched-") else ""
+                        if output.name.startswith("kblocked-"):
+                            marker = f" k_block_groups={args.k_block_groups}"
                         log_stream.write(f"tmac: compute tensor=w rows=1 threads={threads} kernel_N=1 tiles=64 consumer=fused{marker}\n")
                         log_stream.write(f"tmac: compute tensor=w rows=7 threads={threads} kernel_N=2 tiles=64 consumer=fused\n")
                 if output.name.startswith("profiled-"):
@@ -342,6 +344,25 @@ class LatestTest(unittest.TestCase):
                 args.prefetch_groups = 8
                 args.out = root / "fused-profiled"
                 diagnose.execute(args)
+                args.prefetch_groups = 0
+                args.k_block_groups = 32
+                args.out = root / "kblocked-profiled"
+                diagnose.execute(args)
+            kblocked = json.loads((args.out / "diagnosis.json").read_text())
+            self.assertEqual(kblocked["k_block_groups"], 32)
+            self.assertTrue(kblocked["k_blocked_outputs_bitwise_equal"])
+            self.assertTrue(kblocked["profiled_outputs_bitwise_equal"])
+            k_comparisons = json.loads((args.out / "k-block-comparison.json").read_text())
+            self.assertEqual(len(k_comparisons), 3)
+            for row in k_comparisons:
+                self.assertEqual(row["weight_mode"], "stream")
+                self.assertEqual(row["fused_over_candidate"], 1.25)
+                self.assertEqual(row["k_block_groups"], 32)
+            k_stages = json.loads((args.out / "stage-profile.json").read_text())
+            self.assertIn("K-blocked fused", k_stages["scope"])
+            self.assertEqual(k_stages["k_block_groups"], 32)
+            self.assertTrue((args.out / "kblocked-compile_commands.json").exists())
+            args.out = root / "fused-profiled"
             combined = json.loads((args.out / "diagnosis.json").read_text())
             self.assertTrue(combined["fused_outputs_bitwise_equal"])
             self.assertTrue(combined["profiled_outputs_bitwise_equal"])
@@ -402,7 +423,7 @@ class LatestTest(unittest.TestCase):
             self.assertEqual(metadata["execution_profile"]["hostname"], "cnkunpengb04")
             self.assertEqual(metadata["execution_profile"]["cpus"], list(range(64, 128, 2)))
             measurements = [command for command in commands if command[0] == "numactl" and any(str(value).startswith("--bench-") for value in command)]
-            self.assertEqual(len(measurements), 48)
+            self.assertEqual(len(measurements), 63)
             for position, command in enumerate(measurements):
                 index = next(i for i, value in enumerate(command) if str(value).startswith("--bench-"))
                 first = 64 if position < 6 else 128
@@ -419,6 +440,17 @@ class LatestTest(unittest.TestCase):
             diagnose.prefetched_backend_source(LEGACY_BACKEND, 8)
         with self.assertRaises(ValueError):
             diagnose.prefetched_backend_source(source, 3)
+
+    def test_k_block_source_override_preserves_packing_and_rejects_unknown_sources(self):
+        source = (ROOT / "ggml/src/ggml-cpu/tmac/tmac.cpp").read_text()
+        modified = diagnose.k_blocked_backend_source(source, 32)
+        self.assertEqual(modified.count("ggml_tmac::fused_k_blocked<32>("), 4)
+        self.assertIn("k_block_groups=32", modified)
+        self.assertIn("ggml_tmac::pack(int(k)", modified)
+        with self.assertRaises(ValueError):
+            diagnose.k_blocked_backend_source(LEGACY_BACKEND, 32)
+        with self.assertRaises(ValueError):
+            diagnose.k_blocked_backend_source(source, 8)
 
     def test_diagnostic_ratio_uses_durations_in_the_correct_direction(self):
         rows = [{"variant": variant, "rows": count, "threads": threads, "median_graph_us": value}
