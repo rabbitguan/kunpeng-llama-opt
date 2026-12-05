@@ -1,0 +1,106 @@
+[
+  {
+    "mode": "w4",
+    "weights": "hot",
+    "native_us": 129.5645,
+    "candidate_us": 179.778,
+    "native_over_candidate": 0.7206916307890844,
+    "samples_per_mode": 30,
+    "round_speedups": [
+      0.7000010840167155,
+      0.7577691429892097,
+      0.6924097811300722
+    ]
+  },
+  {
+    "mode": "w8",
+    "weights": "hot",
+    "native_us": 129.5645,
+    "candidate_us": 161.922,
+    "native_over_candidate": 0.8001661293709318,
+    "samples_per_mode": 30,
+    "round_speedups": [
+      0.7739643729306185,
+      0.8084538471970509,
+      0.7775963037254623
+    ]
+  },
+  {
+    "mode": "w16",
+    "weights": "hot",
+    "native_us": 129.5645,
+    "candidate_us": 165.93200000000002,
+    "native_over_candidate": 0.7808288937637105,
+    "samples_per_mode": 30,
+    "round_speedups": [
+      0.7289251487204957,
+      0.8369886049977185,
+      0.7546103223007015
+    ]
+  },
+  {
+    "mode": "w32",
+    "weights": "hot",
+    "native_us": 129.5645,
+    "candidate_us": 174.143,
+    "native_over_candidate": 0.7440121049941715,
+    "samples_per_mode": 30,
+    "round_speedups": [
+      0.7558680225327382,
+      0.7952906789887635,
+      0.6892064828804729
+    ]
+  },
+  {
+    "mode": "w4",
+    "weights": "stream",
+    "native_us": 253.048,
+    "candidate_us": 274.95,
+    "native_over_candidate": 0.9203418803418804,
+    "samples_per_mode": 30,
+    "round_speedups": [
+      0.8567654737608204,
+      0.9447110001651955,
+      0.9351722734922602
+    ]
+  },
+  {
+    "mode": "w8",
+    "weights": "stream",
+    "native_us": 253.048,
+    "candidate_us": 262.209,
+    "native_over_candidate": 0.9650622213577719,
+    "samples_per_mode": 30,
+    "round_speedups": [
+      0.9274708735158035,
+      0.9848829288081627,
+      0.9915679165106078
+    ]
+  },
+  {
+    "mode": "w16",
+    "weights": "stream",
+    "native_us": 253.048,
+    "candidate_us": 258.649,
+    "native_over_candidate": 0.9783451704820045,
+    "samples_per_mode": 30,
+    "round_speedups": [
+      0.964724732695772,
+      1.0113993872903024,
+      0.9695682686260374
+    ]
+  },
+  {
+    "mode": "w32",
+    "weights": "stream",
+    "native_us": 253.048,
+    "candidate_us": 258.624,
+    "native_over_candidate": 0.9784397426379609,
+    "samples_per_mode": 30,
+    "round_speedups": [
+      0.9492220037349907,
+      1.0078523061498637,
+      0.9902862615228245
+    ]
+  }
+]

@@ -1,0 +1,114 @@
+[
+  {
+    "capture": "short",
+    "threads": 16,
+    "weights": "hot",
+    "native_us": 217.341,
+    "candidate_us": 240.32299999999998,
+    "native_over_candidate": 0.9043703682127804,
+    "samples_per_mode": 30,
+    "round_speedups": [
+      0.907023263937985,
+      0.9148836996375108,
+      0.894065823947558
+    ]
+  },
+  {
+    "capture": "short",
+    "threads": 16,
+    "weights": "stream",
+    "native_us": 270.41,
+    "candidate_us": 277.65549999999996,
+    "native_over_candidate": 0.9739047128545988,
+    "samples_per_mode": 30,
+    "round_speedups": [
+      0.9790015847860539,
+      0.9720601824597459,
+      0.9754473371432295
+    ]
+  },
+  {
+    "capture": "short",
+    "threads": 32,
+    "weights": "hot",
+    "native_us": 120.999,
+    "candidate_us": 149.52100000000002,
+    "native_over_candidate": 0.8092441864353501,
+    "samples_per_mode": 30,
+    "round_speedups": [
+      0.7887983531467606,
+      0.8286665637314463,
+      0.7822293674211604
+    ]
+  },
+  {
+    "capture": "short",
+    "threads": 32,
+    "weights": "stream",
+    "native_us": 252.20350000000002,
+    "candidate_us": 263.6495,
+    "native_over_candidate": 0.9565863011308575,
+    "samples_per_mode": 30,
+    "round_speedups": [
+      0.9430098787631931,
+      0.9589643463497455,
+      0.9674311645070468
+    ]
+  },
+  {
+    "capture": "history",
+    "threads": 16,
+    "weights": "hot",
+    "native_us": 220.331,
+    "candidate_us": 240.118,
+    "native_over_candidate": 0.9175946826143813,
+    "samples_per_mode": 30,
+    "round_speedups": [
+      0.9170983481522499,
+      0.9345493873458005,
+      0.902016024004751
+    ]
+  },
+  {
+    "capture": "history",
+    "threads": 16,
+    "weights": "stream",
+    "native_us": 269.775,
+    "candidate_us": 279.57050000000004,
+    "native_over_candidate": 0.9649623261395603,
+    "samples_per_mode": 30,
+    "round_speedups": [
+      0.9663802851590378,
+      0.9780391476832371,
+      0.9516357137863849
+    ]
+  },
+  {
+    "capture": "history",
+    "threads": 32,
+    "weights": "hot",
+    "native_us": 119.73400000000001,
+    "candidate_us": 161.127,
+    "native_over_candidate": 0.7431032663675238,
+    "samples_per_mode": 30,
+    "round_speedups": [
+      0.7100390982689205,
+      0.7610720327082967,
+      0.7343646860851052
+    ]
+  },
+  {
+    "capture": "history",
+    "threads": 32,
+    "weights": "stream",
+    "native_us": 250.8585,
+    "candidate_us": 263.67949999999996,
+    "native_over_candidate": 0.9513765764877438,
+    "samples_per_mode": 30,
+    "round_speedups": [
+      0.9392552852853411,
+      0.9336806645868906,
+      0.9538457702186103
+    ]
+  }
+]

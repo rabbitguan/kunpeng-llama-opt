@@ -1,0 +1,114 @@
+[
+  {
+    "capture": "short",
+    "threads": 16,
+    "weights": "hot",
+    "native_us": 223.2615,
+    "candidate_us": 249.6685,
+    "native_over_candidate": 0.8942317513022269,
+    "samples_per_mode": 30,
+    "round_speedups": [
+      0.9018419253876317,
+      0.8891412383358045,
+      0.88766290025268
+    ]
+  },
+  {
+    "capture": "short",
+    "threads": 16,
+    "weights": "stream",
+    "native_us": 275.44550000000004,
+    "candidate_us": 289.042,
+    "native_over_candidate": 0.9529601234422681,
+    "samples_per_mode": 30,
+    "round_speedups": [
+      0.9411082945990634,
+      0.955742034783175,
+      0.9555064109452287
+    ]
+  },
+  {
+    "capture": "short",
+    "threads": 32,
+    "weights": "hot",
+    "native_us": 134.0,
+    "candidate_us": 171.103,
+    "native_over_candidate": 0.7831540066509646,
+    "samples_per_mode": 30,
+    "round_speedups": [
+      0.7744320334293817,
+      0.7359464506211035,
+      0.8313504603983097
+    ]
+  },
+  {
+    "capture": "short",
+    "threads": 32,
+    "weights": "stream",
+    "native_us": 260.264,
+    "candidate_us": 274.815,
+    "native_over_candidate": 0.947051652930153,
+    "samples_per_mode": 30,
+    "round_speedups": [
+      0.9002979666584049,
+      0.9184619851943071,
+      0.9613681427627228
+    ]
+  },
+  {
+    "capture": "history",
+    "threads": 16,
+    "weights": "hot",
+    "native_us": 224.6465,
+    "candidate_us": 250.543,
+    "native_over_candidate": 0.896638501175447,
+    "samples_per_mode": 30,
+    "round_speedups": [
+      0.8806149459579597,
+      0.9016303115414759,
+      0.9179124517049553
+    ]
+  },
+  {
+    "capture": "history",
+    "threads": 16,
+    "weights": "stream",
+    "native_us": 274.625,
+    "candidate_us": 291.257,
+    "native_over_candidate": 0.9428957930624843,
+    "samples_per_mode": 30,
+    "round_speedups": [
+      0.9335559998133888,
+      0.9556472293836464,
+      0.9281520445671421
+    ]
+  },
+  {
+    "capture": "history",
+    "threads": 32,
+    "weights": "hot",
+    "native_us": 130.69,
+    "candidate_us": 172.192,
+    "native_over_candidate": 0.7589783497491173,
+    "samples_per_mode": 30,
+    "round_speedups": [
+      0.7348997626427789,
+      0.7955401091671134,
+      0.7342847679258054
+    ]
+  },
+  {
+    "capture": "history",
+    "threads": 32,
+    "weights": "stream",
+    "native_us": 258.444,
+    "candidate_us": 281.725,
+    "native_over_candidate": 0.9173626763687993,
+    "samples_per_mode": 30,
+    "round_speedups": [
+      0.9109242303667878,
+      0.9088911728649491,
+      0.9763088792957354
+    ]
+  }
+]

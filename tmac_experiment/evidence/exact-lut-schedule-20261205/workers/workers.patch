@@ -1,0 +1,19 @@
+--- a/q8-backend.cpp
++++ b/q8-backend.cpp
+@@ -235,7 +235,15 @@
+         auto * local = workspace + size_t(rows) * rw + size_t(params->ith) * tw;
+         if (exact_lut(c)) {
+             if (rows == 1) {
+-                const int workers = std::min(params->nth, 8);
++                static const int limit = [] {
++                    const char * value = std::getenv("TMAC_EXACT_PREP_WORKERS");
++                    if (!value) {
++                        return 8;
++                    }
++                    const int requested = std::atoi(value);
++                    return requested == 4 || requested == 16 || requested == 32 ? requested : 8;
++                }();
++                const int workers = std::min(params->nth, limit);
+                 if (params->ith < workers) {
+                     const int groups = k / 32;
+                     const int first = groups * params->ith / workers;
