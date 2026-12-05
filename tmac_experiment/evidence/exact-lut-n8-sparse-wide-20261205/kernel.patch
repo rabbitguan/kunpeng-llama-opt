@@ -1,0 +1,98 @@
+--- a/kernel
++++ b/kernel
+@@ -7,9 +7,11 @@
+     float scale;
+     int bias;
+     bool single;
++    int wide_index;
+ };
+ 
+ static void prepare(int k, const float * x, block_q8_0 * scratch, group * table) {
++    static const bool sparse = std::getenv("TMAC_EXACT_N8_SPARSE_WIDE") != nullptr;
+     ggml_get_type_traits_cpu(GGML_TYPE_Q8_0)->from_float(x, scratch, k);
+     for (int g = 0; g < k / 32; ++g) {
+         const auto & q = scratch[g];
+@@ -18,7 +20,8 @@
+         int sum = 0;
+         int offset_sum = 0;
+         int offsets[8];
+-        dst.single = true;
++        int wide_count = 0;
++        int last_wide = -1;
+         for (int j = 0; j < 8; ++j) {
+             int low = 0, high = 0;
+             for (int i = 0; i < 4; ++i) {
+@@ -27,11 +30,19 @@
+                 high += v > 0 ? v : 0;
+                 sum += v;
+             }
+-            dst.single &= high - low <= 255;
++            if (high - low > 255) {
++                ++wide_count;
++                last_wide = j;
++            }
+             offsets[j] = low + 128;
+             offset_sum += offsets[j];
+         }
+-        dst.bias = (dst.single ? 15 * offset_sum : 0) - 8 * sum;
++        dst.single = wide_count == 0;
++        dst.wide_index = sparse && wide_count == 1 ? last_wide : -1;
++        if (dst.wide_index >= 0) {
++            offset_sum -= offsets[dst.wide_index];
++        }
++        dst.bias = ((dst.single || dst.wide_index >= 0) ? 15 * offset_sum : 0) - 8 * sum;
+         for (int j = 0; j < 8; ++j) {
+             int sums[16] = {};
+             for (int bit = 0; bit < 4; ++bit) {
+@@ -40,9 +51,10 @@
+                     sums[i+(1 << bit)] = sums[i] + v;
+                 }
+             }
+-            if (dst.single) {
++            if (dst.single || (dst.wide_index >= 0 && j != dst.wide_index)) {
+                 for (int i = 0; i < 16; ++i) {
+                     dst.lo[j][i] = sums[i] - offsets[j];
++                    if (dst.wide_index >= 0) dst.hi[j][i] = 0;
+                 }
+             } else {
+                 for (int i = 0; i < 16; ++i) {
+@@ -283,6 +295,15 @@
+         if constexpr (Wide1) sum[1][j] = join(sum[1][j], high1[j]);
+     }
+ }
++static inline void add_sparse_high(const uint8_t * a, const group & t, int16x8_t (&sum)[4]) {
++    if (t.wide_index < 0) return;
++    const auto weight = vld1q_u8(a + t.wide_index * 16);
++    const auto mask = vdupq_n_u8(15);
++    int16x8_t high[4] = {};
++    accumulate_lookup(high, t.hi[t.wide_index], vandq_u8(weight, mask), vshrq_n_u8(weight, 4));
++    for (int j = 0; j < 4; ++j) sum[j] = join(sum[j], high[j]);
++}
++
+ static void tile_pair_specialized(int k, int channels, const uint8_t * packed,
+                       const group * const tables[2], float * const dst[2]) {
+     for (int col = 0; col < channels; col += 8) {
+@@ -291,13 +312,17 @@
+             const auto * a = packed + ((col / 8) * (k / 32) + g) * 144;
+             int16x8_t lo[2][4] = {};
+             const auto & t0 = tables[0][g], & t1 = tables[1][g];
+-            if (t0.single) {
+-                if (t1.single) pair_sums<false, false>(a, t0, t1, lo);
+-                else           pair_sums<false, true >(a, t0, t1, lo);
++            const bool narrow0 = t0.single || t0.wide_index >= 0;
++            const bool narrow1 = t1.single || t1.wide_index >= 0;
++            if (narrow0) {
++                if (narrow1) pair_sums<false, false>(a, t0, t1, lo);
++                else         pair_sums<false, true >(a, t0, t1, lo);
+             } else {
+-                if (t1.single) pair_sums<true, false>(a, t0, t1, lo);
+-                else           pair_sums<true, true >(a, t0, t1, lo);
+-            }
++                if (narrow1) pair_sums<true, false>(a, t0, t1, lo);
++                else         pair_sums<true, true >(a, t0, t1, lo);
++            }
++            add_sparse_high(a, t0, lo[0]);
++            add_sparse_high(a, t1, lo[1]);
+             const auto sd = vld1q_f16(reinterpret_cast<const half *>(a + 128));
+             const auto s0 = vcvt_f32_f16(vget_low_f16(sd));
+             const auto s1 = vcvt_high_f32_f16(sd);
