@@ -1,0 +1,40 @@
+{
+  "timings": [
+    {
+      "rows": 8,
+      "weights": "hot",
+      "median_us": {
+        "native": 290.611,
+        "sparse": 990.0425,
+        "paired_byte": 971.867
+      },
+      "samples_per_mode": 30,
+      "native_over_paired_byte": 0.29902342604492177,
+      "sparse_over_paired_byte": 1.0187016330423815,
+      "round_native_over_paired_byte": [
+        0.30768127309605037,
+        0.2967855579390885,
+        0.2955326971952717
+      ]
+    },
+    {
+      "rows": 8,
+      "weights": "stream",
+      "median_us": {
+        "native": 399.644,
+        "sparse": 1034.286,
+        "paired_byte": 1013.7239999999999
+      },
+      "samples_per_mode": 30,
+      "native_over_paired_byte": 0.3942335389119721,
+      "sparse_over_paired_byte": 1.0202836274962417,
+      "round_native_over_paired_byte": [
+        0.39417586260336734,
+        0.39964574471328457,
+        0.3889709954371409
+      ]
+    }
+  ],
+  "paired_byte_vs_native_nmse": 0.0,
+  "paired_byte_vs_native_max_abs": 0.0
+}

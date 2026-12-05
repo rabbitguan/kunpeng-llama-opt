@@ -1,0 +1,30 @@
+[
+  {
+    "mode": "sparse",
+    "weights": "hot",
+    "prepare_us": 102.938,
+    "prepare_plus_barrier_us": 105.3125,
+    "consume_us": 868.918
+  },
+  {
+    "mode": "sparse",
+    "weights": "stream",
+    "prepare_us": 104.0175,
+    "prepare_plus_barrier_us": 106.518,
+    "consume_us": 896.6800000000001
+  },
+  {
+    "mode": "paired_byte",
+    "weights": "hot",
+    "prepare_us": 105.11250000000001,
+    "prepare_plus_barrier_us": 117.1335,
+    "consume_us": 828.201
+  },
+  {
+    "mode": "paired_byte",
+    "weights": "stream",
+    "prepare_us": 105.537,
+    "prepare_plus_barrier_us": 107.928,
+    "consume_us": 884.8199999999999
+  }
+]
