@@ -864,7 +864,9 @@ def main():
         parser.error('--jobs must be positive and --numa-node must be nonnegative')
     for key in ('baseline', 'frozen_run', 'out', 'tmac_source', 'python', 'cache', 'llvm_root', 'model', 'official_archive', 'reuse_search'):
         if getattr(args, key) is not None:
-            setattr(args, key, getattr(args, key).resolve())
+            path = getattr(args, key)
+            # Resolving the executable symlink bypasses pyvenv.cfg and its packages.
+            setattr(args, key, path.absolute() if key == 'python' else path.resolve())
     if args.out.exists() and not args.resume and args.stage != 'export':
         parser.error('--out exists; choose a new directory or explicitly --resume')
     try:

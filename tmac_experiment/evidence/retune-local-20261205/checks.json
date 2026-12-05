@@ -21,5 +21,12 @@
     "skipped": 7,
     "failed": 0,
     "real_git_fixture": "optional submodule dirt accepted; tracked core edit rejected"
+  },
+  "venv_regression": {
+    "total": 102,
+    "passed": 95,
+    "skipped": 7,
+    "failed": 0,
+    "probe": "real symlinked venv invoked through CLI path handling retains sys.prefix"
   }
 }

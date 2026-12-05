@@ -214,3 +214,7 @@ python3 tools/kunpeng_tmac_environment.py prepare \
 ## Optional TVM submodule status fix
 
 The B2 purity guard ignores worktree/checkout status changes only for configured skipped gitlinks whose parent-tree SHA and gitlink mode match the pinned configuration. A dirty `3rdparty/cnpy` checkout does not require rebuilding TVM. Core source edits, required submodule changes, mode changes and mismatched parent pins remain rejected; skipped status stays visible in the manifest Git diff. The regression suite passes 101 tests with 7 existing skips; a real local Git fixture also checks acceptance and rejection. Server smoke remains pending.
+
+## Virtual environment executable fix
+
+Keep the lexical venv Python executable path when normalizing CLI paths. Resolving `venv/bin/python` to `/usr/bin/python3.9` bypasses the venv and can make installed NumPy unavailable. A regression test creates a real symlinked venv and invokes Python through the parsed CLI argument to verify its prefix. Local tests: 102 total, 95 passed, 7 existing skips. No server result is inferred from this check.

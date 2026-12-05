@@ -9,6 +9,7 @@ import io
 import sys
 import tempfile
 import unittest
+import venv
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -18,6 +19,23 @@ import kunpeng_tmac_environment as environment
 
 
 class RetuneTest(unittest.TestCase):
+    def test_cli_preserves_virtual_environment_python_and_its_prefix(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            virtual = root / 'venv'
+            venv.EnvBuilder(with_pip=False, symlinks=True).create(virtual)
+            python = virtual / 'bin/python'
+            self.assertTrue(python.is_symlink())
+            def execute(args):
+                self.assertEqual(args.python, python.absolute())
+                prefix = retune.version([args.python, '-c', 'import sys; print(sys.prefix)'])
+                self.assertEqual(Path(prefix).resolve(), virtual.resolve())
+                args.out.mkdir()
+                retune.write(args.out / 'manifest.json', {'status': 'smoke_pass'})
+            argv = ['retune.py', 'smoke', '--python', str(python), '--out', str(root / 'output')]
+            with mock.patch.object(sys, 'argv', argv), mock.patch.object(retune, 'execute', side_effect=execute):
+                self.assertEqual(retune.main(), 0)
+
     def test_optional_tvm_gitlink_dirt_is_allowed_but_core_and_required_changes_fail(self):
         pin = '4e8810b1a8637695171ed346ce68f6984e585ef4'
         def record(old_mode, new_mode, path, old_sha=pin):
