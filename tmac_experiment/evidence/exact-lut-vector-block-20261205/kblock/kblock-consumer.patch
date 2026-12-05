@@ -1,0 +1,114 @@
+--- a/q8-lut.h
++++ b/q8-lut.h
+@@ -61,57 +61,62 @@
+ 
+ static void tile(int k, int channels, const uint8_t * packed, const group * table, float * dst) {
+     const uint8x16_t mask = vdupq_n_u8(15);
+-    for (int col = 0; col < channels; col += 8) {
+-        float32x4_t acc0 = vdupq_n_f32(0);
+-        float32x4_t acc1 = vdupq_n_f32(0);
+-        for (int g = 0; g < k / 32; ++g) {
+-            const auto * a = packed + ((col / 8) * (k / 32) + g) * 144;
+-            int16x8_t l[4] = {};
+-            if (table[g].single) {
+-                for (int j = 0; j < 8; ++j) {
+-                    const auto weight = vld1q_u8(a + 16*j);
+-                    const auto lut = vld1q_s8(table[g].lo[j]);
+-                    const auto ll = vqtbl1q_s8(lut, vandq_u8(weight, mask));
+-                    const auto lh = vqtbl1q_s8(lut, vshrq_n_u8(weight, 4));
+-                    l[0] = vaddw_s8(l[0], vget_low_s8(ll));
+-                    l[1] = vaddw_high_s8(l[1], ll);
+-                    l[2] = vaddw_s8(l[2], vget_low_s8(lh));
+-                    l[3] = vaddw_high_s8(l[3], lh);
++    constexpr int block_groups = 32;
++    const int groups = k / 32;
++    for (int first = 0; first < groups; first += block_groups) {
++        const int count = std::min(block_groups, groups - first);
++        for (int col = 0; col < channels; col += 8) {
++            float32x4_t acc0 = first ? vld1q_f32(dst + col) : vdupq_n_f32(0);
++            float32x4_t acc1 = first ? vld1q_f32(dst + col + 4) : vdupq_n_f32(0);
++            for (int g = first; g < first + count; ++g) {
++                const auto * a = packed + (first * (channels / 8) + (col / 8) * count + g - first) * 144;
++                int16x8_t l[4] = {};
++                if (table[g].single) {
++                    for (int j = 0; j < 8; ++j) {
++                        const auto weight = vld1q_u8(a + 16*j);
++                        const auto lut = vld1q_s8(table[g].lo[j]);
++                        const auto ll = vqtbl1q_s8(lut, vandq_u8(weight, mask));
++                        const auto lh = vqtbl1q_s8(lut, vshrq_n_u8(weight, 4));
++                        l[0] = vaddw_s8(l[0], vget_low_s8(ll));
++                        l[1] = vaddw_high_s8(l[1], ll);
++                        l[2] = vaddw_s8(l[2], vget_low_s8(lh));
++                        l[3] = vaddw_high_s8(l[3], lh);
++                    }
++                } else {
++                    int16x8_t h[4] = {};
++                    for (int j = 0; j < 8; ++j) {
++                        const uint8x16_t weight = vld1q_u8(a + 16*j);
++                        const uint8x16_t il = vandq_u8(weight, mask);
++                        const uint8x16_t ih = vshrq_n_u8(weight, 4);
++                        const int8x16_t lo = vld1q_s8(table[g].lo[j]);
++                        const int8x16_t hi = vld1q_s8(table[g].hi[j]);
++                        const int8x16_t ll = vqtbl1q_s8(lo, il), lh = vqtbl1q_s8(lo, ih);
++                        const int8x16_t hl = vqtbl1q_s8(hi, il), hh = vqtbl1q_s8(hi, ih);
++                        l[0] = vaddw_s8(l[0], vget_low_s8(ll));
++                        l[1] = vaddw_high_s8(l[1], ll);
++                        l[2] = vaddw_s8(l[2], vget_low_s8(lh));
++                        l[3] = vaddw_high_s8(l[3], lh);
++                        h[0] = vaddw_s8(h[0], vget_low_s8(hl));
++                        h[1] = vaddw_high_s8(h[1], hl);
++                        h[2] = vaddw_s8(h[2], vget_low_s8(hh));
++                        h[3] = vaddw_high_s8(h[3], hh);
++                    }
++                    for (int j = 0; j < 4; ++j) l[j] = join(l[j], h[j]);
+                 }
+-            } else {
+-                int16x8_t h[4] = {};
+-                for (int j = 0; j < 8; ++j) {
+-                    const uint8x16_t weight = vld1q_u8(a + 16*j);
+-                    const uint8x16_t il = vandq_u8(weight, mask);
+-                    const uint8x16_t ih = vshrq_n_u8(weight, 4);
+-                    const int8x16_t lo = vld1q_s8(table[g].lo[j]);
+-                    const int8x16_t hi = vld1q_s8(table[g].hi[j]);
+-                    const int8x16_t ll = vqtbl1q_s8(lo, il), lh = vqtbl1q_s8(lo, ih);
+-                    const int8x16_t hl = vqtbl1q_s8(hi, il), hh = vqtbl1q_s8(hi, ih);
+-                    l[0] = vaddw_s8(l[0], vget_low_s8(ll));
+-                    l[1] = vaddw_high_s8(l[1], ll);
+-                    l[2] = vaddw_s8(l[2], vget_low_s8(lh));
+-                    l[3] = vaddw_high_s8(l[3], lh);
+-                    h[0] = vaddw_s8(h[0], vget_low_s8(hl));
+-                    h[1] = vaddw_high_s8(h[1], hl);
+-                    h[2] = vaddw_s8(h[2], vget_low_s8(hh));
+-                    h[3] = vaddw_high_s8(h[3], hh);
+-                }
+-                for (int j = 0; j < 4; ++j) l[j] = join(l[j], h[j]);
++                const auto b0 = l[0], b1 = l[1], b2 = l[2], b3 = l[3];
++                auto dot = vaddq_s16(b0, vshlq_n_s16(b1, 1));
++                dot = vaddq_s16(dot, vshlq_n_s16(b2, 2));
++                dot = vaddq_s16(dot, vshlq_n_s16(b3, 3));
++                dot = vaddq_s16(dot, vdupq_n_s16(table[g].bias));
++                const auto sd = vld1q_f16(reinterpret_cast<const half *>(a + 128));
++                const auto s0 = vmulq_n_f32(vcvt_f32_f16(vget_low_f16(sd)), table[g].scale);
++                const auto s1 = vmulq_n_f32(vcvt_high_f32_f16(sd), table[g].scale);
++                acc0 = vfmaq_f32(acc0, vcvtq_f32_s32(vmovl_s16(vget_low_s16(dot))), s0);
++                acc1 = vfmaq_f32(acc1, vcvtq_f32_s32(vmovl_high_s16(dot)), s1);
+             }
+-            const auto b0 = l[0], b1 = l[1], b2 = l[2], b3 = l[3];
+-            auto dot = vaddq_s16(b0, vshlq_n_s16(b1, 1));
+-            dot = vaddq_s16(dot, vshlq_n_s16(b2, 2));
+-            dot = vaddq_s16(dot, vshlq_n_s16(b3, 3));
+-            dot = vaddq_s16(dot, vdupq_n_s16(table[g].bias));
+-            const auto sd = vld1q_f16(reinterpret_cast<const half *>(a + 128));
+-            const auto s0 = vmulq_n_f32(vcvt_f32_f16(vget_low_f16(sd)), table[g].scale);
+-            const auto s1 = vmulq_n_f32(vcvt_high_f32_f16(sd), table[g].scale);
+-            acc0 = vfmaq_f32(acc0, vcvtq_f32_s32(vmovl_s16(vget_low_s16(dot))), s0);
+-            acc1 = vfmaq_f32(acc1, vcvtq_f32_s32(vmovl_high_s16(dot)), s1);
+-        }
+-        vst1q_f32(dst + col, acc0);
+-        vst1q_f32(dst + col + 4, acc1);
++            vst1q_f32(dst + col, acc0);
++            vst1q_f32(dst + col + 4, acc1);
+     }
+ }
+ }
++}

@@ -1,0 +1,14 @@
+--- a/q8-backend.cpp
++++ b/q8-backend.cpp
+@@ -108,7 +108,10 @@
+         for (size_t tile = 0; tile < m / channels; ++tile) {
+             for (size_t panel = 0; panel < channels / 8; ++panel) {
+                 for (size_t g = 0; g < groups; ++g) {
+-                    auto * packed = weights + ((tile * (channels / 8) + panel) * groups + g) * 144;
++                    const size_t first = g / 32 * 32;
++                    const size_t count = std::min(size_t(32), groups - first);
++                    const size_t offset = (tile * groups + first) * (channels / 8) + panel * count + g - first;
++                    auto * packed = weights + offset * 144;
+                     auto * scale = reinterpret_cast<half *>(packed + 128);
+                     for (size_t lane = 0; lane < 8; ++lane) {
+                         const auto & block = raw[((tile * channels + panel * 8 + lane) * groups + g)];

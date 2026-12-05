@@ -1,0 +1,36 @@
+--- a/q8-lut.h
++++ b/q8-lut.h
+@@ -33,18 +33,23 @@
+         }
+         dst.bias = (dst.single ? 15 * offset_sum : 0) - 8 * sum;
+         for (int j = 0; j < 8; ++j) {
+-            int sums[16] = {};
+-            for (int bit = 0; bit < 4; ++bit) {
+-                const int v = q.qs[4*j+bit];
+-                for (int i = 0; i < (1 << bit); ++i) {
+-                    sums[i+(1 << bit)] = sums[i] + v;
++            const auto * q4 = q.qs + 4*j;
++            if (dst.single) {
++                const uint8x16_t index = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
++                auto centered = vdupq_n_s8(-offsets[j]);
++                for (int bit = 0; bit < 4; ++bit) {
++                    const auto selected = vreinterpretq_s8_u8(vtstq_u8(index, vdupq_n_u8(1 << bit)));
++                    centered = vaddq_s8(centered, vandq_s8(selected, vdupq_n_s8(q4[bit])));
+                 }
+-            }
+-            if (dst.single) {
+-                for (int i = 0; i < 16; ++i) {
+-                    dst.lo[j][i] = sums[i] - offsets[j];
++                // All centered subset sums fit in a signed byte, so modular adds are exact.
++                vst1q_s8(dst.lo[j], centered);
++            } else {
++                int sums[16] = {};
++                for (int bit = 0; bit < 4; ++bit) {
++                    for (int i = 0; i < (1 << bit); ++i) {
++                        sums[i+(1 << bit)] = sums[i] + q4[bit];
++                    }
+                 }
+-            } else {
+                 for (int i = 0; i < 16; ++i) {
+                     const int lo = unsigned(sums[i]) & 63;
+                     dst.lo[j][i] = lo;
