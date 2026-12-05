@@ -1,0 +1,41 @@
+--- a/q8-backend.cpp
++++ b/q8-backend.cpp
+@@ -264,21 +264,34 @@
+             ggml_barrier(params->threadpool);
+             const auto * weights = static_cast<const uint8_t *>(weight->data) + aligned(ggml_nbytes(weight));
+             const int channels = c.bm / 4;
++            static const bool reuse = std::getenv("TMAC_EXACT_N8_REUSE") != nullptr;
++            const int full_rows = reuse ? rows / 8 * 8 : 0;
++            const int64_t batches = int64_t(full_rows / 8) * c.n_tile_num;
++            for (int64_t task = params->ith; task < batches; task += params->nth) {
++                const size_t first = task / c.n_tile_num * 8, tile = task % c.n_tile_num;
++                const q8_lut::group * tables[8];
++                float * outputs[8];
++                for (int i = 0; i < 8; ++i) {
++                    tables[i] = reinterpret_cast<const q8_lut::group *>(workspace + (first+i) * rw);
++                    outputs[i] = reinterpret_cast<float *>(static_cast<uint8_t *>(op->data) + (first+i) * op->nb[1]) + tile * channels;
++                }
++                q8_lut::tile8(k, channels, weights + tile * (channels / 8) * (k / 32) * 144, tables, outputs);
++            }
+             static const bool contiguous = std::getenv("TMAC_EXACT_CONTIGUOUS") != nullptr;
+-            const int64_t tasks = int64_t(rows) * c.n_tile_num;
++            const int64_t tasks = int64_t(rows - full_rows) * c.n_tile_num;
+             const bool use_contiguous = contiguous && rows == 1;
+             const int64_t begin = use_contiguous ? tasks * params->ith / params->nth : params->ith;
+             const int64_t end = use_contiguous ? tasks * (params->ith + 1) / params->nth : tasks;
+             const int step = use_contiguous ? 1 : params->nth;
+             for (int64_t task = begin; task < end; task += step) {
+-                const size_t row = task / c.n_tile_num, tile = task % c.n_tile_num;
++                const size_t row = full_rows + task / c.n_tile_num, tile = task % c.n_tile_num;
+                 auto * dst = reinterpret_cast<float *>(static_cast<uint8_t *>(op->data) + row * op->nb[1]) + tile * channels;
+                 q8_lut::tile(k, channels, weights + tile * (channels / 8) * (k / 32) * 144,
+                              reinterpret_cast<const q8_lut::group *>(workspace + row * rw), dst);
+             }
+             if (params->ith == 0 && !logged.fetch_or(1)) {
+-                GGML_LOG_INFO("tmac: compute tensor=%s rows=%d threads=%d kernel_N=1 consumer=q8_lut\n",
+-                              weight->name, rows, params->nth);
++                GGML_LOG_INFO("tmac: compute tensor=%s rows=%d threads=%d kernel_N=%d consumer=q8_lut\n",
++                              weight->name, rows, params->nth, full_rows ? 8 : 1);
+             }
+             return true;
+         }

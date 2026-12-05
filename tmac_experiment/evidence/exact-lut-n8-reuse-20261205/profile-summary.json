@@ -1,0 +1,30 @@
+[
+  {
+    "mode": "repeated",
+    "weights": "hot",
+    "prepare_us": 99.947,
+    "prepare_plus_barrier_us": 101.833,
+    "consume_us": 900.806
+  },
+  {
+    "mode": "repeated",
+    "weights": "stream",
+    "prepare_us": 100.74199999999999,
+    "prepare_plus_barrier_us": 102.9325,
+    "consume_us": 1134.4434999999999
+  },
+  {
+    "mode": "reuse",
+    "weights": "hot",
+    "prepare_us": 100.3825,
+    "prepare_plus_barrier_us": 101.5075,
+    "consume_us": 978.427
+  },
+  {
+    "mode": "reuse",
+    "weights": "stream",
+    "prepare_us": 100.958,
+    "prepare_plus_barrier_us": 101.80799999999999,
+    "consume_us": 981.8465
+  }
+]
