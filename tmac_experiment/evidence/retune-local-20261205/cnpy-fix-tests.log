@@ -1,0 +1,160 @@
+test_all_switch_modes_keep_fixes_and_fail_on_cross_effects (test_combined.CombinedTest.test_all_switch_modes_keep_fixes_and_fail_on_cross_effects) ... ok
+test_backend_uses_kunpeng_traits_and_independent_runtime_guard (test_combined.CombinedTest.test_backend_uses_kunpeng_traits_and_independent_runtime_guard) ... ok
+test_benchmarks_use_passed_models_relevant_modes_and_saved_protocol (test_combined.CombinedTest.test_benchmarks_use_passed_models_relevant_modes_and_saved_protocol) ... Benchmarking model 0, t32, pp512, tmac_hybrid
+Benchmarking model 0, t32, pp512, off
+Benchmarking model 0, t32, pp512, tmac
+Benchmarking model 0, t32, tg128, tmac
+Benchmarking model 0, t32, tg128, tmac_hybrid
+Benchmarking model 0, t32, tg128, off
+Benchmarking model 1, t32, pp512, off
+Benchmarking model 1, t32, pp512, q8
+Benchmarking model 1, t32, pp512, q8_gemv
+Benchmarking model 1, t32, tg128, q8_gemv
+Benchmarking model 1, t32, tg128, off
+Benchmarking model 1, t32, tg128, q8
+Excluded from all timing for q4.gguf: tmac; model logits gate failed
+Benchmarking model 0, t32, pp512, off
+Benchmarking model 0, t32, pp512, tmac_hybrid
+Benchmarking model 0, t32, tg128, off
+Benchmarking model 0, t32, tg128, tmac_hybrid
+Benchmarking model 1, t32, pp512, off
+Benchmarking model 1, t32, pp512, q8
+Benchmarking model 1, t32, pp512, q8_gemv
+Benchmarking model 1, t32, tg128, q8_gemv
+Benchmarking model 1, t32, tg128, off
+Benchmarking model 1, t32, tg128, q8
+ok
+test_failure_archive_keeps_deduplicated_logits_readable (test_combined.CombinedTest.test_failure_archive_keeps_deduplicated_logits_readable) ... ok
+test_logits_are_checked_per_step_and_reject_invalid_outputs (test_combined.CombinedTest.test_logits_are_checked_per_step_and_reject_invalid_outputs) ... ok
+test_benchmark_subset_preserves_baseline_and_canonical_order (test_latest.LatestTest.test_benchmark_subset_preserves_baseline_and_canonical_order) ... ok
+test_blocked_operator_outputs_match_original (test_latest.LatestTest.test_blocked_operator_outputs_match_original) ... skipped 'set both compiled ARM64 probes'
+test_blocked_schedule_keeps_original_tile_body (test_latest.LatestTest.test_blocked_schedule_keeps_original_tile_body) ... ok
+test_cmake_finds_tmac_in_hyphenated_package_directory (test_latest.LatestTest.test_cmake_finds_tmac_in_hyphenated_package_directory) ... ok
+test_compiler_override_updates_both_compilers_and_checks_availability (test_latest.LatestTest.test_compiler_override_updates_both_compilers_and_checks_availability) ... ok
+test_contiguous_tiles_change_only_paired_task_assignment (test_latest.LatestTest.test_contiguous_tiles_change_only_paired_task_assignment) ... ok
+test_diagnosis_host_change_uses_new_binding_and_preserves_old_profile (test_latest.LatestTest.test_diagnosis_host_change_uses_new_binding_and_preserves_old_profile) ... ok
+test_diagnostic_ratio_uses_durations_in_the_correct_direction (test_latest.LatestTest.test_diagnostic_ratio_uses_durations_in_the_correct_direction) ... ok
+test_dispatch_requires_every_packed_tensor_and_requested_threads (test_latest.LatestTest.test_dispatch_requires_every_packed_tensor_and_requested_threads) ... ok
+test_fused_operator_keeps_outputs_and_uses_two_row_consumer (test_latest.LatestTest.test_fused_operator_keeps_outputs_and_uses_two_row_consumer) ... skipped 'set both compiled ARM64 probes'
+test_fused_small_output_partitions_keep_thread_results_identical (test_latest.LatestTest.test_fused_small_output_partitions_keep_thread_results_identical) ... skipped 'set the compiled fused ARM64 probe'
+test_half_probe_reads_ascii_entry_from_non_utf8_cache (test_latest.LatestTest.test_half_probe_reads_ascii_entry_from_non_utf8_cache) ... ok
+test_half_storage_adapts_each_generated_declaration (test_latest.LatestTest.test_half_storage_adapts_each_generated_declaration) ... ok
+test_host_change_rejects_insufficient_physical_cores (test_latest.LatestTest.test_host_change_rejects_insufficient_physical_cores) ... ok
+test_host_change_requires_explicit_option (test_latest.LatestTest.test_host_change_requires_explicit_option) ... ok
+test_host_change_selects_allowed_physical_cores_on_saved_node (test_latest.LatestTest.test_host_change_selects_allowed_physical_cores_on_saved_node) ... ok
+test_host_inspection_counts_busy_smt_siblings (test_latest.LatestTest.test_host_inspection_counts_busy_smt_siblings) ... ok
+test_host_inspection_does_not_require_experiment_paths (test_latest.LatestTest.test_host_inspection_does_not_require_experiment_paths) ... ok
+test_k_block_source_override_preserves_packing_and_rejects_unknown_sources (test_latest.LatestTest.test_k_block_source_override_preserves_packing_and_rejects_unknown_sources) ... ok
+test_logits_gates_each_stage_without_pooled_error (test_latest.LatestTest.test_logits_gates_each_stage_without_pooled_error) ... ok
+test_neon_broadcast_changes_only_expected_half_scalar_expressions (test_latest.LatestTest.test_neon_broadcast_changes_only_expected_half_scalar_expressions) ... ok
+test_numa_override_changes_cpu_and_memory_node_without_changing_saved_profile (test_latest.LatestTest.test_numa_override_changes_cpu_and_memory_node_without_changing_saved_profile) ... ok
+test_operator_processes_with_individually_selected_thread_counts (test_latest.LatestTest.test_operator_processes_with_individually_selected_thread_counts) ... skipped 'set TMAC_LATEST_CHECK to the compiled ARM64 probe'
+test_paired_model_dispatch_requires_every_tensor_marker (test_latest.LatestTest.test_paired_model_dispatch_requires_every_tensor_marker) ... ok
+test_paired_model_pipeline_keeps_all_logits_gates_and_archives_override (test_latest.LatestTest.test_paired_model_pipeline_keeps_all_logits_gates_and_archives_override) ... ok
+test_patch_contains_the_current_backend_sources (test_latest.LatestTest.test_patch_contains_the_current_backend_sources) ... ok
+test_prefetch_source_override_is_explicit_and_rejects_unknown_sources (test_latest.LatestTest.test_prefetch_source_override_is_explicit_and_rejects_unknown_sources) ... ok
+test_profiled_operator_keeps_outputs_and_reports_each_worker (test_latest.LatestTest.test_profiled_operator_keeps_outputs_and_reports_each_worker) ... skipped 'set both compiled ARM64 probes'
+test_rejects_old_commit_and_changed_protocol (test_latest.LatestTest.test_rejects_old_commit_and_changed_protocol) ... ok
+test_same_host_preserves_saved_binding (test_latest.LatestTest.test_same_host_preserves_saved_binding) ... ok
+test_stage_profile_requires_complete_worker_groups_and_skips_warmups (test_latest.LatestTest.test_stage_profile_requires_complete_worker_groups_and_skips_warmups) ... ok
+test_streaming_weights_preserve_results_and_report_both_working_sets (test_latest.LatestTest.test_streaming_weights_preserve_results_and_report_both_working_sets) ... skipped 'set the compiled streaming ARM64 probe'
+test_sve_source_override_requires_both_packing_and_consumer (test_latest.LatestTest.test_sve_source_override_requires_both_packing_and_consumer) ... ok
+test_baseline_discovery_ignores_failed_runs (test_reference.AExperimentTest.test_baseline_discovery_ignores_failed_runs) ... ok
+test_benchmark_samples_discard_first_without_rounding (test_reference.AExperimentTest.test_benchmark_samples_discard_first_without_rounding) ... ok
+test_frozen_artifacts_follow_actual_install_layout (test_reference.AExperimentTest.test_frozen_artifacts_follow_actual_install_layout) ... ok
+test_generated_kernel_edit_is_limited_to_constructor (test_reference.AExperimentTest.test_generated_kernel_edit_is_limited_to_constructor) ... ok
+test_b_model_error_gate_is_fixed_and_rejects_nonfinite (test_reference.BExperimentTest.test_b_model_error_gate_is_fixed_and_rejects_nonfinite) ... ok
+test_b_specialization_preserves_other_kernels_and_rejects_wrong_layout (test_reference.BExperimentTest.test_b_specialization_preserves_other_kernels_and_rejects_wrong_layout) ... ok
+test_baseline_source_pin_matches_provenance (test_reference.BasicBaselineTest.test_baseline_source_pin_matches_provenance) ... ok
+test_logits_gate_rejects_invalid_and_large_errors (test_reference.BasicBaselineTest.test_logits_gate_rejects_invalid_and_large_errors) ... ok
+test_cache_large_k_requires_matching_frozen_kernel (test_reference.CacheScheduleTest.test_cache_large_k_requires_matching_frozen_kernel) ... ok
+test_cache_prototype_rejects_incompatible_frozen_config (test_reference.CacheScheduleTest.test_cache_prototype_rejects_incompatible_frozen_config) ... ok
+test_cache_reuse_rejects_modified_source (test_reference.CacheScheduleTest.test_cache_reuse_rejects_modified_source) ... ok
+test_cache_two_config_summary_keeps_pass_differences (test_reference.CacheScheduleTest.test_cache_two_config_summary_keeps_pass_differences) ... ok
+test_operator_summary_does_not_claim_model_pass (test_reference.OperatorOnlyTest.test_operator_summary_does_not_claim_model_pass) ... ok
+test_reference_harness_reuse_is_tied_to_same_baseline (test_reference.OperatorOnlyTest.test_reference_harness_reuse_is_tied_to_same_baseline) ... ok
+test_invalid_lengths (test_reference.ReferenceTest.test_invalid_lengths) ... ok
+test_lut_sign_order (test_reference.ReferenceTest.test_lut_sign_order) ... ok
+test_q4_round_trip_and_nibble_order (test_reference.ReferenceTest.test_q4_round_trip_and_nibble_order) ... ok
+test_scalar_reference_group_boundary (test_reference.ReferenceTest.test_scalar_reference_group_boundary) ... ok
+test_benchmark_checks_repack_metadata_and_keeps_raw_samples (test_reference.RepackBaselineTest.test_benchmark_checks_repack_metadata_and_keeps_raw_samples) ... ok
+test_compile_audit_preserves_feature_overrides (test_reference.RepackBaselineTest.test_compile_audit_preserves_feature_overrides) ... ok
+test_dispatch_gate_requires_actual_layout_and_buffer (test_reference.RepackBaselineTest.test_dispatch_gate_requires_actual_layout_and_buffer) ... ok
+test_macro_gate_requires_all_isa_features (test_reference.RepackBaselineTest.test_macro_gate_requires_all_isa_features) ... ok
+test_probe_requires_active_features_and_sve_vector_length (test_reference.RepackBaselineTest.test_probe_requires_active_features_and_sve_vector_length) ... ok
+test_lut_check_uses_project_toolchain_environment (test_reference.VariantTest.test_lut_check_uses_project_toolchain_environment) ... ok
+test_selection_distinguishes_sequence_and_combination (test_reference.VariantTest.test_selection_distinguishes_sequence_and_combination) ... ok
+test_artifact_validation_rejects_mismatched_N_packing (test_retune.RetuneTest.test_artifact_validation_rejects_mismatched_N_packing) ... ok
+test_existing_runner_exposes_retuning_without_loading_TVM (test_retune.RetuneTest.test_existing_runner_exposes_retuning_without_loading_TVM) ... ok
+test_offline_restore_rebuilds_shallow_Git_objects_and_rejects_traversal (test_retune.RetuneTest.test_offline_restore_rebuilds_shallow_Git_objects_and_rejects_traversal) ... /Users/guanguanmiss/Desktop/kunpeng-llama-opt/tools/kunpeng_tmac_environment.py:95: DeprecationWarning: Python 3.14 will, by default, filter extracted tar archives and reject files or modify their metadata. Use the filter argument to control this behavior.
+  package.extractall(staging)
+ok
+test_optional_tvm_gitlink_dirt_is_allowed_but_core_and_required_changes_fail (test_retune.RetuneTest.test_optional_tvm_gitlink_dirt_is_allowed_but_core_and_required_changes_fail) ... ok
+test_resume_verifies_outputs_and_does_not_rerun_successful_task (test_retune.RetuneTest.test_resume_verifies_outputs_and_does_not_rerun_successful_task) ... passstage; log: /var/folders/d8/c4nx1wzj17z68l50vx463mj40000gn/T/tmp99rduzf_/result/stage.log
+ok
+test_selection_uses_all_three_stream_rounds_not_fastest_hot_sample (test_retune.RetuneTest.test_selection_uses_all_three_stream_rounds_not_fastest_hot_sample) ... ok
+test_setup_applies_only_TMAC_patches (test_retune.RetuneTest.test_setup_applies_only_TMAC_patches) ... ok
+test_stepwise_gate_rejects_nan_dimensions_and_absolute_error (test_retune.RetuneTest.test_stepwise_gate_rejects_nan_dimensions_and_absolute_error) ... ok
+test_trace_guard_and_exact_block_tail_counts (test_retune.RetuneTest.test_trace_guard_and_exact_block_tail_counts) ... ok
+test_dependency_fingerprint_changes_with_toolchain_or_dependencies (test_setup.SetupTest.test_dependency_fingerprint_changes_with_toolchain_or_dependencies) ... ok
+test_discovers_pinned_project_toolchain (test_setup.SetupTest.test_discovers_pinned_project_toolchain) ... ok
+test_environment_propagates_toolchain_and_tvm (test_setup.SetupTest.test_environment_propagates_toolchain_and_tvm) ... ok
+test_git_network_retry_preserves_error_output (test_setup.SetupTest.test_git_network_retry_preserves_error_output) ... [2026-12-05T13:51:43] git network attempt 1/3
+[2026-12-05T13:51:43] RUN cwd=/var/folders/d8/c4nx1wzj17z68l50vx463mj40000gn/T/tmppvhnwh3s command=/opt/homebrew/opt/python@3.12/bin/python3.12 -c 'import pathlib,sys; p=pathlib.Path(sys.argv[1]); n=int(p.read_text())+1 if p.exists() else 1; p.write_text(str(n)); print('"'"'attempt-error-'"'"' + str(n), file=sys.stderr); raise SystemExit(0 if n == 3 else 128)' /var/folders/d8/c4nx1wzj17z68l50vx463mj40000gn/T/tmppvhnwh3s/counter
+attempt-error-1
+[2026-12-05T13:51:43] DONE exit_code=128 elapsed=0.0s command=/opt/homebrew/opt/python@3.12/bin/python3.12 -c 'import pathlib,sys; p=pathlib.Path(sys.argv[1]); n=int(p.read_text())+1 if p.exists() else 1; p.write_text(str(n)); print('"'"'attempt-error-'"'"' + str(n), file=sys.stderr); raise SystemExit(0 if n == 3 else 128)' /var/folders/d8/c4nx1wzj17z68l50vx463mj40000gn/T/tmppvhnwh3s/counter
+[2026-12-05T13:51:45] git network attempt 2/3
+[2026-12-05T13:51:45] RUN cwd=/var/folders/d8/c4nx1wzj17z68l50vx463mj40000gn/T/tmppvhnwh3s command=/opt/homebrew/opt/python@3.12/bin/python3.12 -c 'import pathlib,sys; p=pathlib.Path(sys.argv[1]); n=int(p.read_text())+1 if p.exists() else 1; p.write_text(str(n)); print('"'"'attempt-error-'"'"' + str(n), file=sys.stderr); raise SystemExit(0 if n == 3 else 128)' /var/folders/d8/c4nx1wzj17z68l50vx463mj40000gn/T/tmppvhnwh3s/counter
+attempt-error-2
+[2026-12-05T13:51:45] DONE exit_code=128 elapsed=0.0s command=/opt/homebrew/opt/python@3.12/bin/python3.12 -c 'import pathlib,sys; p=pathlib.Path(sys.argv[1]); n=int(p.read_text())+1 if p.exists() else 1; p.write_text(str(n)); print('"'"'attempt-error-'"'"' + str(n), file=sys.stderr); raise SystemExit(0 if n == 3 else 128)' /var/folders/d8/c4nx1wzj17z68l50vx463mj40000gn/T/tmppvhnwh3s/counter
+[2026-12-05T13:51:49] git network attempt 3/3
+[2026-12-05T13:51:49] RUN cwd=/var/folders/d8/c4nx1wzj17z68l50vx463mj40000gn/T/tmppvhnwh3s command=/opt/homebrew/opt/python@3.12/bin/python3.12 -c 'import pathlib,sys; p=pathlib.Path(sys.argv[1]); n=int(p.read_text())+1 if p.exists() else 1; p.write_text(str(n)); print('"'"'attempt-error-'"'"' + str(n), file=sys.stderr); raise SystemExit(0 if n == 3 else 128)' /var/folders/d8/c4nx1wzj17z68l50vx463mj40000gn/T/tmppvhnwh3s/counter
+attempt-error-3
+[2026-12-05T13:51:49] DONE exit_code=0 elapsed=0.0s command=/opt/homebrew/opt/python@3.12/bin/python3.12 -c 'import pathlib,sys; p=pathlib.Path(sys.argv[1]); n=int(p.read_text())+1 if p.exists() else 1; p.write_text(str(n)); print('"'"'attempt-error-'"'"' + str(n), file=sys.stderr); raise SystemExit(0 if n == 3 else 128)' /var/folders/d8/c4nx1wzj17z68l50vx463mj40000gn/T/tmppvhnwh3s/counter
+ok
+test_incomplete_toolchain_reports_exact_missing_files (test_setup.SetupTest.test_incomplete_toolchain_reports_exact_missing_files) ... ok
+test_incomplete_toolchain_without_archive_does_not_download (test_setup.SetupTest.test_incomplete_toolchain_without_archive_does_not_download) ... ok
+test_llvm_config_dynamic_loader_failure_is_rejected (test_setup.SetupTest.test_llvm_config_dynamic_loader_failure_is_rejected) ... ok
+test_llvm_config_libtinfo_stderr_warning_is_not_a_version_mismatch (test_setup.SetupTest.test_llvm_config_libtinfo_stderr_warning_is_not_a_version_mismatch) ... ok
+test_local_git_commit_is_reused (test_setup.SetupTest.test_local_git_commit_is_reused) ... ok
+test_official_build_hook_patch_cannot_download_submodules (test_setup.SetupTest.test_official_build_hook_patch_cannot_download_submodules) ... ok
+test_only_required_submodules_are_prepared_without_recursion (test_setup.SetupTest.test_only_required_submodules_are_prepared_without_recursion) ... ok
+test_pkg_config_success_does_not_hide_missing_zlib_headers (test_setup.SetupTest.test_pkg_config_success_does_not_hide_missing_zlib_headers) ... [2026-12-05T13:51:51] RUN cwd=/Users/guanguanmiss/Desktop/kunpeng-llama-opt command=/var/folders/d8/c4nx1wzj17z68l50vx463mj40000gn/T/tmpqizgt3p7/cc -I/fake/pkgconfig/include /var/folders/d8/c4nx1wzj17z68l50vx463mj40000gn/T/tmpqizgt3p7/probe-zlib.c -I/fake/pkgconfig/include -lz -o /var/folders/d8/c4nx1wzj17z68l50vx463mj40000gn/T/tmpqizgt3p7/probe-zlib
+[2026-12-05T13:51:51] DONE exit_code=1 elapsed=0.4s command=/var/folders/d8/c4nx1wzj17z68l50vx463mj40000gn/T/tmpqizgt3p7/cc -I/fake/pkgconfig/include /var/folders/d8/c4nx1wzj17z68l50vx463mj40000gn/T/tmpqizgt3p7/probe-zlib.c -I/fake/pkgconfig/include -lz -o /var/folders/d8/c4nx1wzj17z68l50vx463mj40000gn/T/tmpqizgt3p7/probe-zlib
+ok
+test_preinstall_check_does_not_require_clang (test_setup.SetupTest.test_preinstall_check_does_not_require_clang) ... ok
+test_recorder_captures_combined_output (test_setup.SetupTest.test_recorder_captures_combined_output) ... [2026-12-05T13:51:51] RUN cwd=/Users/guanguanmiss/Desktop/kunpeng-llama-opt command=/opt/homebrew/opt/python@3.12/bin/python3.12 -c 'import sys; print('"'"'stdout-line'"'"'); print('"'"'stderr-line'"'"', file=sys.stderr)'
+[2026-12-05T13:51:51] DONE exit_code=0 elapsed=0.0s command=/opt/homebrew/opt/python@3.12/bin/python3.12 -c 'import sys; print('"'"'stdout-line'"'"'); print('"'"'stderr-line'"'"', file=sys.stderr)'
+ok
+test_recorder_interrupt_uses_process_group_termination (test_setup.SetupTest.test_recorder_interrupt_uses_process_group_termination) ... [2026-12-05T13:51:51] RUN cwd=/Users/guanguanmiss/Desktop/kunpeng-llama-opt command=fake-command
+ok
+test_recorder_timeout (test_setup.SetupTest.test_recorder_timeout) ... [2026-12-05T13:51:51] RUN cwd=/Users/guanguanmiss/Desktop/kunpeng-llama-opt command=/opt/homebrew/opt/python@3.12/bin/python3.12 -c 'import time; print('"'"'before-timeout'"'"', flush=True); time.sleep(5)'
+[2026-12-05T13:51:52] DONE exit_code=-15 elapsed=0.1s command=/opt/homebrew/opt/python@3.12/bin/python3.12 -c 'import time; print('"'"'before-timeout'"'"', flush=True); time.sleep(5)'
+ok
+test_recorder_timeout_terminates_child_process_group (test_setup.SetupTest.test_recorder_timeout_terminates_child_process_group) ... [2026-12-05T13:51:52] RUN cwd=/Users/guanguanmiss/Desktop/kunpeng-llama-opt command=/opt/homebrew/opt/python@3.12/bin/python3.12 -c 'import subprocess,sys,time; subprocess.Popen([sys.executable, '"'"'-c'"'"', sys.argv[1], sys.argv[2]]); time.sleep(30)' 'import pathlib,signal,sys,time; p=pathlib.Path(sys.argv[1]); signal.signal(signal.SIGTERM, lambda *_: (p.write_text('"'"'terminated'"'"'), sys.exit(0))); time.sleep(30)' /var/folders/d8/c4nx1wzj17z68l50vx463mj40000gn/T/tmp67g197dk/child-terminated
+[2026-12-05T13:51:52] still running after 0 seconds: /opt/homebrew/opt/python@3.12/bin/python3.12 -c 'import subprocess,sys,time; subprocess.Popen([sys.executable, '"'"'-c'"'"', sys.argv[1], sys.argv[2]]); time.sleep(30)' 'import pathlib,signal,sys,time; p=pathlib.Path(sys.argv[1]); signal.signal(signal.SIGTERM, lambda *_: (p.write_text('"'"'terminated'"'"'), sys.exit(0))); time.sleep(30)' /var/folders/d8/c4nx1wzj17z68l50vx463mj40000gn/T/tmp67g197dk/child-terminated
+[2026-12-05T13:51:52] still running after 0 seconds: /opt/homebrew/opt/python@3.12/bin/python3.12 -c 'import subprocess,sys,time; subprocess.Popen([sys.executable, '"'"'-c'"'"', sys.argv[1], sys.argv[2]]); time.sleep(30)' 'import pathlib,signal,sys,time; p=pathlib.Path(sys.argv[1]); signal.signal(signal.SIGTERM, lambda *_: (p.write_text('"'"'terminated'"'"'), sys.exit(0))); time.sleep(30)' /var/folders/d8/c4nx1wzj17z68l50vx463mj40000gn/T/tmp67g197dk/child-terminated
+[2026-12-05T13:51:52] still running after 0 seconds: /opt/homebrew/opt/python@3.12/bin/python3.12 -c 'import subprocess,sys,time; subprocess.Popen([sys.executable, '"'"'-c'"'"', sys.argv[1], sys.argv[2]]); time.sleep(30)' 'import pathlib,signal,sys,time; p=pathlib.Path(sys.argv[1]); signal.signal(signal.SIGTERM, lambda *_: (p.write_text('"'"'terminated'"'"'), sys.exit(0))); time.sleep(30)' /var/folders/d8/c4nx1wzj17z68l50vx463mj40000gn/T/tmp67g197dk/child-terminated
+[2026-12-05T13:51:52] still running after 0 seconds: /opt/homebrew/opt/python@3.12/bin/python3.12 -c 'import subprocess,sys,time; subprocess.Popen([sys.executable, '"'"'-c'"'"', sys.argv[1], sys.argv[2]]); time.sleep(30)' 'import pathlib,signal,sys,time; p=pathlib.Path(sys.argv[1]); signal.signal(signal.SIGTERM, lambda *_: (p.write_text('"'"'terminated'"'"'), sys.exit(0))); time.sleep(30)' /var/folders/d8/c4nx1wzj17z68l50vx463mj40000gn/T/tmp67g197dk/child-terminated
+[2026-12-05T13:51:52] DONE exit_code=-15 elapsed=0.5s command=/opt/homebrew/opt/python@3.12/bin/python3.12 -c 'import subprocess,sys,time; subprocess.Popen([sys.executable, '"'"'-c'"'"', sys.argv[1], sys.argv[2]]); time.sleep(30)' 'import pathlib,signal,sys,time; p=pathlib.Path(sys.argv[1]); signal.signal(signal.SIGTERM, lambda *_: (p.write_text('"'"'terminated'"'"'), sys.exit(0))); time.sleep(30)' /var/folders/d8/c4nx1wzj17z68l50vx463mj40000gn/T/tmp67g197dk/child-terminated
+ok
+test_recovers_incomplete_toolchain_from_local_archive (test_setup.SetupTest.test_recovers_incomplete_toolchain_from_local_archive) ... ok
+test_setup_does_not_call_official_build_hook (test_setup.SetupTest.test_setup_does_not_call_official_build_hook) ... ok
+test_setup_failure_removes_success_marker (test_setup.SetupTest.test_setup_failure_removes_success_marker) ... [2026-12-05T13:51:53] setup stage: source verification; log=/var/folders/d8/c4nx1wzj17z68l50vx463mj40000gn/T/tmpwdubzj16/tmac/console.log
+ok
+test_skipped_libbacktrace_is_disabled_in_tvm_config (test_setup.SetupTest.test_skipped_libbacktrace_is_disabled_in_tvm_config) ... ok
+test_tinfo_headers_in_ncurses_subdirectory_are_selected (test_setup.SetupTest.test_tinfo_headers_in_ncurses_subdirectory_are_selected) ... ok
+test_tinfo_library_path_survives_pkg_config_filtering (test_setup.SetupTest.test_tinfo_library_path_survives_pkg_config_filtering) ... skipped 'pkg-config is unavailable'
+test_tinfo_pkg_config_isolated_from_old_system_install (test_setup.SetupTest.test_tinfo_pkg_config_isolated_from_old_system_install) ... ok
+test_tinfo_recipe_change_changes_cache_and_build_directory (test_setup.SetupTest.test_tinfo_recipe_change_changes_cache_and_build_directory) ... ok
+test_tinfow_pc_does_not_satisfy_non_wide_tinfo (test_setup.SetupTest.test_tinfow_pc_does_not_satisfy_non_wide_tinfo) ... ok
+test_tvm_build_reuses_llvm_and_existing_build_directory (test_setup.SetupTest.test_tvm_build_reuses_llvm_and_existing_build_directory) ... ok
+test_vendor_archives_have_expected_hashes (test_setup.SetupTest.test_vendor_archives_have_expected_hashes) ... ok
+test_zlib_headers_do_not_hide_link_failure (test_setup.SetupTest.test_zlib_headers_do_not_hide_link_failure) ... [2026-12-05T13:51:53] RUN cwd=/Users/guanguanmiss/Desktop/kunpeng-llama-opt command=/var/folders/d8/c4nx1wzj17z68l50vx463mj40000gn/T/tmp73o_s5k9/cc -I/var/folders/d8/c4nx1wzj17z68l50vx463mj40000gn/T/tmp73o_s5k9/include /var/folders/d8/c4nx1wzj17z68l50vx463mj40000gn/T/tmp73o_s5k9/probe-zlib.c -lz -o /var/folders/d8/c4nx1wzj17z68l50vx463mj40000gn/T/tmp73o_s5k9/probe-zlib
+[2026-12-05T13:51:53] DONE exit_code=1 elapsed=0.3s command=/var/folders/d8/c4nx1wzj17z68l50vx463mj40000gn/T/tmp73o_s5k9/cc -I/var/folders/d8/c4nx1wzj17z68l50vx463mj40000gn/T/tmp73o_s5k9/include /var/folders/d8/c4nx1wzj17z68l50vx463mj40000gn/T/tmp73o_s5k9/probe-zlib.c -lz -o /var/folders/d8/c4nx1wzj17z68l50vx463mj40000gn/T/tmp73o_s5k9/probe-zlib
+ok
+
+----------------------------------------------------------------------
+Ran 101 tests in 15.305s
+
+OK (skipped=7)

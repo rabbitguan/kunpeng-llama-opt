@@ -18,6 +18,21 @@ import kunpeng_tmac_environment as environment
 
 
 class RetuneTest(unittest.TestCase):
+    def test_optional_tvm_gitlink_dirt_is_allowed_but_core_and_required_changes_fail(self):
+        pin = '4e8810b1a8637695171ed346ce68f6984e585ef4'
+        def record(old_mode, new_mode, path, old_sha=pin):
+            return f':{old_mode} {new_mode} {old_sha} {"0" * 40} M\0{path}\0'.encode()
+        optional = record('160000', '160000', '3rdparty/cnpy')
+        with mock.patch.object(retune.subprocess, 'check_output', return_value=optional):
+            retune.validate_tvm_worktree(Path('/fixture/tvm'), {'3rdparty/cnpy': pin})
+        for change in (record('100644', '100644', 'src/target/llvm/codegen_llvm.cc'),
+                       record('160000', '160000', '3rdparty/dlpack'),
+                       record('160000', '100644', '3rdparty/cnpy'),
+                       record('160000', '160000', '3rdparty/cnpy', '1' * 40)):
+            with mock.patch.object(retune.subprocess, 'check_output', return_value=optional + change):
+                with self.assertRaisesRegex(ValueError, 'Keep TVM source changes'):
+                    retune.validate_tvm_worktree(Path('/fixture/tvm'), {'3rdparty/cnpy': pin})
+
     def test_existing_runner_exposes_retuning_without_loading_TVM(self):
         result = subprocess.run([sys.executable, str(ROOT / 'tools/kunpeng_tmac_latest.py'), 'retune', '--help'],
                                 capture_output=True, text=True, timeout=30)

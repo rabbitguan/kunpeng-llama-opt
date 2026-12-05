@@ -95,6 +95,22 @@ def cpu_identity():
     return fields
 
 
+def validate_tvm_worktree(tvm, skipped):
+    raw = subprocess.check_output(['git', '-C', str(tvm), 'diff', '--raw', '--no-abbrev', '--no-renames',
+                                   '--ignore-submodules=none', '-z', 'HEAD'])
+    parts = raw.split(b'\0')
+    unexpected = []
+    for index in range(0, len(parts) - 1, 2):
+        fields = parts[index].decode().split()
+        path = parts[index + 1].decode('utf-8', errors='replace')
+        # Optional gitlink checkouts do not change the fixed parent tree or core sources.
+        if len(fields) == 5 and fields[:2] == [':160000', '160000'] and skipped.get(path) == fields[2]:
+            continue
+        unexpected.append(path)
+    if unexpected:
+        raise ValueError('Keep TVM source changes separate from the original B2 baseline: ' + ', '.join(unexpected))
+
+
 def validate_generator(source):
     changed = subprocess.check_output(['git', '-C', str(source), 'diff', '--name-only', 'HEAD', '--', 'python', 'deploy/compile.py'], text=True).splitlines()
     unexpected = set(changed) - {'python/t_mac/platform.py'}
@@ -110,9 +126,8 @@ def validate_generator(source):
             subprocess.run(['git', 'apply', str(ROOT / 'tmac_experiment/patches/0001-kunpeng-device.patch')], cwd=temporary, check=True, capture_output=True)
             if (source / path).read_bytes() != target.read_bytes():
                 raise ValueError('Platform changes exceed the existing named Kunpeng target patch')
-    changed_tvm = subprocess.check_output(['git', '-C', str(source / '3rdparty/tvm'), 'diff', '--name-only', 'HEAD'], text=True).strip()
-    if changed_tvm:
-        raise ValueError('Keep TVM source changes separate from the original B2 baseline: ' + changed_tvm)
+    skipped = read(ROOT / 'tmac_experiment/config.json')['source']['tvm_submodules']['skipped']
+    validate_tvm_worktree(source / '3rdparty/tvm', skipped)
 
 
 def check_generated(directory, ns=(1,)):

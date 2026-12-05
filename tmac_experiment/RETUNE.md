@@ -210,3 +210,7 @@ python3 tools/kunpeng_tmac_environment.py prepare \
 多行 consumer 的局部执行使用明确的 test-only batch ABI fixture：用已存在的 N=1 数学实现模拟批量 ABI，验证消费者一次传递多行的内存布局和尾部寻址。1/7/8/9/32 行、1/16/32 线程通过独立数学参考并逐字节一致。该替身不进入部署包，不是 TVM 生成的 N=8，不是本轮性能结果。
 
 本地 GCC 15 单独编译新增 backend，以及固定提交的 lookup intrinsic（应用已有的显式 FP16 broadcast 适配）成功；完整 GCC/Mac 构建遇到上游 Accelerate/SDK 兼容错误，旧缓存中的 legacy 生成 C++ 也不能用本轮的精确 intrinsic 适配器处理。此前临时目录已清理，原 C++ 编译和失败日志当前不可重新提供；保留当前 Python 测试原始日志和这一限制，不冒充 GCC 10 验证。服务器实际 AutoTVM、真实生成 N=8、GCC 10 汇编/正确性、FA/长上下文模型门槛及三层性能均待执行。
+
+## Optional TVM submodule status fix
+
+The B2 purity guard ignores worktree/checkout status changes only for configured skipped gitlinks whose parent-tree SHA and gitlink mode match the pinned configuration. A dirty `3rdparty/cnpy` checkout does not require rebuilding TVM. Core source edits, required submodule changes, mode changes and mismatched parent pins remain rejected; skipped status stays visible in the manifest Git diff. The regression suite passes 101 tests with 7 existing skips; a real local Git fixture also checks acceptance and rejection. Server smoke remains pending.

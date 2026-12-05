@@ -14,5 +14,12 @@
   "server_gcc10": "not_run",
   "server_generated_N8": "not_run",
   "server_model_validation": "not_run",
-  "performance_comparisons": []
+  "performance_comparisons": [],
+  "cnpy_guard_regression": {
+    "total": 101,
+    "passed": 94,
+    "skipped": 7,
+    "failed": 0,
+    "real_git_fixture": "optional submodule dirt accepted; tracked core edit rejected"
+  }
 }
