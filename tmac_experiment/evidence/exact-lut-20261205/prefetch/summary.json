@@ -1,0 +1,38 @@
+[
+  {
+    "K": 14336,
+    "M": 4096,
+    "weights": "hot",
+    "median_us": {
+      "native": 123.244,
+      "scale": 162.71699999999998,
+      "prefetch": 171.678
+    },
+    "samples_per_mode": 30,
+    "native_over_prefetch": 0.7178788196507415,
+    "scale_over_prefetch": 0.9478034459860901,
+    "round_scale_over_prefetch": [
+      0.9159838391175068,
+      1.0370579167584233,
+      0.923232977548767
+    ]
+  },
+  {
+    "K": 14336,
+    "M": 4096,
+    "weights": "stream",
+    "median_us": {
+      "native": 252.059,
+      "scale": 266.315,
+      "prefetch": 268.93449999999996
+    },
+    "samples_per_mode": 30,
+    "native_over_prefetch": 0.9372505201080562,
+    "scale_over_prefetch": 0.9902597100781046,
+    "round_scale_over_prefetch": [
+      0.9284110035903931,
+      0.9831442691440212,
+      1.0220415688903786
+    ]
+  }
+]

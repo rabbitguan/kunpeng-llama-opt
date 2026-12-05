@@ -1,0 +1,11 @@
+--- a/q8-lut.h
++++ b/q8-lut.h
+@@ -65,7 +65,7 @@
+         float32x4_t acc0 = vdupq_n_f32(0);
+         float32x4_t acc1 = vdupq_n_f32(0);
+         for (int g = 0; g < k / 32; ++g) {
+-            const auto * a = packed + (g * channels + col) * 16;
++            const auto * a = packed + ((col / 8) * (k / 32) + g) * 128;
+             int16x8_t l[4] = {};
+             if (table[g].single) {
+                 for (int j = 0; j < 8; ++j) {

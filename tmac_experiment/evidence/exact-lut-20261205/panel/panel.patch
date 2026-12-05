@@ -1,0 +1,123 @@
+--- a/q8-lut.h
++++ b/q8-lut.h
+@@ -59,59 +59,74 @@
+     return vaddq_s16(lo, vshlq_n_s16(hi, 6));
+ }
+ 
+-static void tile(int k, int channels, const uint8_t * packed, const half * scales, const group * table, float * dst) {
++template<int Panels>
++static void panel(int k, int channels, int col, const uint8_t * packed, const half * scales,
++                  const group * table, float * dst) {
+     const uint8x16_t mask = vdupq_n_u8(15);
+-    for (int col = 0; col < channels; col += 8) {
+-        float32x4_t acc0 = vdupq_n_f32(0);
+-        float32x4_t acc1 = vdupq_n_f32(0);
+-        for (int g = 0; g < k / 32; ++g) {
+-            const auto * a = packed + (g * channels + col) * 16;
+-            int16x8_t l[4] = {};
+-            if (table[g].single) {
+-                for (int j = 0; j < 8; ++j) {
+-                    const auto weight = vld1q_u8(a + 16*j);
+-                    const auto lut = vld1q_s8(table[g].lo[j]);
++    float32x4_t acc[Panels][2] = {};
++    for (int g = 0; g < k / 32; ++g) {
++        const auto * a = packed + (g * channels + col) * 16;
++        int16x8_t l[Panels][4] = {};
++        if (table[g].single) {
++            for (int j = 0; j < 8; ++j) {
++                const auto lut = vld1q_s8(table[g].lo[j]);
++                for (int p = 0; p < Panels; ++p) {
++                    const auto weight = vld1q_u8(a + p * 128 + j * 16);
+                     const auto ll = vqtbl1q_s8(lut, vandq_u8(weight, mask));
+                     const auto lh = vqtbl1q_s8(lut, vshrq_n_u8(weight, 4));
+-                    l[0] = vaddw_s8(l[0], vget_low_s8(ll));
+-                    l[1] = vaddw_high_s8(l[1], ll);
+-                    l[2] = vaddw_s8(l[2], vget_low_s8(lh));
+-                    l[3] = vaddw_high_s8(l[3], lh);
++                    l[p][0] = vaddw_s8(l[p][0], vget_low_s8(ll));
++                    l[p][1] = vaddw_high_s8(l[p][1], ll);
++                    l[p][2] = vaddw_s8(l[p][2], vget_low_s8(lh));
++                    l[p][3] = vaddw_high_s8(l[p][3], lh);
+                 }
+-            } else {
+-                int16x8_t h[4] = {};
+-                for (int j = 0; j < 8; ++j) {
+-                    const uint8x16_t weight = vld1q_u8(a + 16*j);
+-                    const uint8x16_t il = vandq_u8(weight, mask);
+-                    const uint8x16_t ih = vshrq_n_u8(weight, 4);
+-                    const int8x16_t lo = vld1q_s8(table[g].lo[j]);
+-                    const int8x16_t hi = vld1q_s8(table[g].hi[j]);
+-                    const int8x16_t ll = vqtbl1q_s8(lo, il), lh = vqtbl1q_s8(lo, ih);
+-                    const int8x16_t hl = vqtbl1q_s8(hi, il), hh = vqtbl1q_s8(hi, ih);
+-                    l[0] = vaddw_s8(l[0], vget_low_s8(ll));
+-                    l[1] = vaddw_high_s8(l[1], ll);
+-                    l[2] = vaddw_s8(l[2], vget_low_s8(lh));
+-                    l[3] = vaddw_high_s8(l[3], lh);
+-                    h[0] = vaddw_s8(h[0], vget_low_s8(hl));
+-                    h[1] = vaddw_high_s8(h[1], hl);
+-                    h[2] = vaddw_s8(h[2], vget_low_s8(hh));
+-                    h[3] = vaddw_high_s8(h[3], hh);
++            }
++        } else {
++            int16x8_t h[Panels][4] = {};
++            for (int j = 0; j < 8; ++j) {
++                const auto lo = vld1q_s8(table[g].lo[j]);
++                const auto hi = vld1q_s8(table[g].hi[j]);
++                for (int p = 0; p < Panels; ++p) {
++                    const auto weight = vld1q_u8(a + p * 128 + j * 16);
++                    const auto il = vandq_u8(weight, mask), ih = vshrq_n_u8(weight, 4);
++                    const auto ll = vqtbl1q_s8(lo, il), lh = vqtbl1q_s8(lo, ih);
++                    const auto hl = vqtbl1q_s8(hi, il), hh = vqtbl1q_s8(hi, ih);
++                    l[p][0] = vaddw_s8(l[p][0], vget_low_s8(ll));
++                    l[p][1] = vaddw_high_s8(l[p][1], ll);
++                    l[p][2] = vaddw_s8(l[p][2], vget_low_s8(lh));
++                    l[p][3] = vaddw_high_s8(l[p][3], lh);
++                    h[p][0] = vaddw_s8(h[p][0], vget_low_s8(hl));
++                    h[p][1] = vaddw_high_s8(h[p][1], hl);
++                    h[p][2] = vaddw_s8(h[p][2], vget_low_s8(hh));
++                    h[p][3] = vaddw_high_s8(h[p][3], hh);
+                 }
+-                for (int j = 0; j < 4; ++j) l[j] = join(l[j], h[j]);
+             }
+-            const auto b0 = l[0], b1 = l[1], b2 = l[2], b3 = l[3];
+-            auto dot = vaddq_s16(b0, vshlq_n_s16(b1, 1));
+-            dot = vaddq_s16(dot, vshlq_n_s16(b2, 2));
+-            dot = vaddq_s16(dot, vshlq_n_s16(b3, 3));
+-            dot = vaddq_s16(dot, vdupq_n_s16(table[g].bias));
+-            const auto sd = vld1q_f16(scales + g * channels + col);
+-            const auto s0 = vmulq_n_f32(vcvt_f32_f16(vget_low_f16(sd)), table[g].scale);
+-            const auto s1 = vmulq_n_f32(vcvt_high_f32_f16(sd), table[g].scale);
+-            acc0 = vfmaq_f32(acc0, vcvtq_f32_s32(vmovl_s16(vget_low_s16(dot))), s0);
+-            acc1 = vfmaq_f32(acc1, vcvtq_f32_s32(vmovl_high_s16(dot)), s1);
++            for (int p = 0; p < Panels; ++p) {
++                for (int j = 0; j < 4; ++j) l[p][j] = join(l[p][j],h[p][j]);
++            }
+         }
+-        vst1q_f32(dst + col, acc0);
+-        vst1q_f32(dst + col + 4, acc1);
++        const auto bias = vdupq_n_s16(table[g].bias);
++        const float scale = table[g].scale;
++        for (int p = 0; p < Panels; ++p) {
++            auto dot = vaddq_s16(l[p][0], vshlq_n_s16(l[p][1], 1));
++            dot = vaddq_s16(dot, vshlq_n_s16(l[p][2], 2));
++            dot = vaddq_s16(dot, vshlq_n_s16(l[p][3], 3));
++            dot = vaddq_s16(dot, bias);
++            const auto sd = vld1q_f16(scales + g * channels + col + p * 8);
++            const auto s0 = vmulq_n_f32(vcvt_f32_f16(vget_low_f16(sd)), scale);
++            const auto s1 = vmulq_n_f32(vcvt_high_f32_f16(sd), scale);
++            acc[p][0] = vfmaq_f32(acc[p][0], vcvtq_f32_s32(vmovl_s16(vget_low_s16(dot))), s0);
++            acc[p][1] = vfmaq_f32(acc[p][1], vcvtq_f32_s32(vmovl_high_s16(dot)), s1);
++        }
++    }
++    for (int p = 0; p < Panels; ++p) {
++        vst1q_f32(dst + col + 8*p, acc[p][0]);
++        vst1q_f32(dst + col + 8*p + 4, acc[p][1]);
+     }
+ }
++
++static void tile(int k, int channels, const uint8_t * packed, const half * scales, const group * table, float * dst) {
++    int col = 0;
++    for (; col + 16 <= channels; col += 16) panel<2>(k, channels, col, packed, scales, table, dst);
++    if (col < channels) panel<1>(k, channels, col, packed, scales, table, dst);
+ }
++}

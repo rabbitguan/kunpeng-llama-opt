@@ -1,0 +1,39 @@
+--- a/q8-backend.cpp
++++ b/q8-backend.cpp
+@@ -101,6 +101,36 @@
+     const size_t bm = c.bm, si = c.simd_n_in, so = c.simd_n_out, kf = c.kfactor;
+     const auto * raw = static_cast<const block_q4_0 *>(t->data);
+     const bool panel_major = exact_lut(c);
++    if (panel_major && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__) {
++        const size_t groups = k / 32;
++        const size_t channels = bm / 4;
++        for (size_t tile = 0; tile < m / channels; ++tile) {
++            for (size_t panel = 0; panel < channels / 8; ++panel) {
++                for (size_t g = 0; g < groups; ++g) {
++                    auto * packed = weights + ((tile * (channels / 8) + panel) * groups + g) * 128;
++                    auto * scale = scales + (tile * groups + g) * channels + panel * 8;
++                    for (size_t lane = 0; lane < 8; ++lane) {
++                        const auto & block = raw[((tile * channels + panel * 8 + lane) * groups + g)];
++                        memcpy(scale + lane, &block.d, sizeof(block.d));
++                        for (size_t j = 0; j < 8; ++j) {
++                            uint32_t qs;
++                            memcpy(&qs, block.qs + (j % 4) * 4, sizeof(qs));
++                            qs >>= (j / 4) * 4;
++                            // Collect one bit from each of the four byte lanes, in column order.
++                            auto nibble = [qs](unsigned bit) {
++                                const uint32_t lanes = (qs >> bit) & 0x01010101u;
++                                return uint8_t((lanes * 0x01020408u) >> 24);
++                            };
++                            packed[j * 16 + lane] = nibble(0) | (nibble(2) << 4);
++                            packed[j * 16 + lane + 8] = nibble(1) | (nibble(3) << 4);
++                        }
++                    }
++                }
++            }
++        }
++        return;
++    }
++
+     memset(weights, 0, m * k / 2);
+     for (size_t row = 0; row < m; ++row) {
+         for (size_t group = 0; group < kg; ++group) {

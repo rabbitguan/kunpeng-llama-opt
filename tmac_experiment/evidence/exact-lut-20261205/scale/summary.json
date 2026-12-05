@@ -1,0 +1,38 @@
+[
+  {
+    "K": 14336,
+    "M": 4096,
+    "weights": "hot",
+    "median_us": {
+      "native": 121.90899999999999,
+      "pack": 155.692,
+      "scale": 161.872
+    },
+    "samples_per_mode": 30,
+    "native_over_scale": 0.7531197489374319,
+    "pack_over_scale": 0.9618216862706336,
+    "round_pack_over_scale": [
+      0.9005911681321271,
+      0.8976487964552313,
+      1.1147446613372185
+    ]
+  },
+  {
+    "K": 14336,
+    "M": 4096,
+    "weights": "stream",
+    "median_us": {
+      "native": 250.829,
+      "pack": 269.74,
+      "scale": 265.46950000000004
+    },
+    "samples_per_mode": 30,
+    "native_over_scale": 0.9448505383857655,
+    "pack_over_scale": 1.0160865937518244,
+    "round_pack_over_scale": [
+      1.0128549072211044,
+      1.0097203793428784,
+      1.03909654686131
+    ]
+  }
+]

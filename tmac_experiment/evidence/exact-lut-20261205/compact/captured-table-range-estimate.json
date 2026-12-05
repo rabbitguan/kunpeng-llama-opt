@@ -1,0 +1,17 @@
+[
+  {
+    "input": "blk.0.attn_k.weight.input",
+    "fit_subsets_ratio": 0.99609375,
+    "fit_whole_groups_ratio": 0.96875
+  },
+  {
+    "input": "blk.0.attn_q.weight.input",
+    "fit_subsets_ratio": 0.99609375,
+    "fit_whole_groups_ratio": 0.96875
+  },
+  {
+    "input": "blk.0.attn_v.weight.input",
+    "fit_subsets_ratio": 0.99609375,
+    "fit_whole_groups_ratio": 0.96875
+  }
+]

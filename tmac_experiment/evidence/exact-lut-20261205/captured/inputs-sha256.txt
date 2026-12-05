@@ -1,0 +1,5 @@
+de8f1a84e70f7654a39c81bf1e5e885613599c01e1b6121beee97adae052ec27  results/tmac-kunpeng-20261205-39282/layer-diagnostic/replay-history-mid-native/blk.1.ffn_down.weight.input
+0821acb4d170523952fd8bde45e50ca7980877bf82670dcdb0e73d2d922dc414  results/tmac-kunpeng-20261205-39282/layer-diagnostic/replay-early-native/blk.0.attn_v.weight.input
+f9470ba89001e1cc7e20efffd942a8c8c769e8860a2e7c145a9ff41ba6cd7228  results/tmac-kunpeng-20261205-39282/small/tuned-prefix/lib/kcfg.ini
+c347d6bcf78bbe11abefd6e6628fb6aa3eb32367f35cad59ec4063df077dd456  results/tmac-kunpeng-20261205-39282/small/search_bm128-prefix/lib/kcfg.ini
+dc9bb03206c78ab44a194bf798d0ac07d5a6467f6c0ee7ff4e53ac47d927112a  results/tmac-kunpeng-20261205-39282/small/search_bm256-prefix/lib/kcfg.ini

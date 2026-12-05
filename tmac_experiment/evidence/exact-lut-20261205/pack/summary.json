@@ -1,0 +1,74 @@
+[
+  {
+    "K": 14336,
+    "M": 4096,
+    "weights": "hot",
+    "median_us": {
+      "native": 123.91499999999999,
+      "layout": 152.776,
+      "pack": 160.337
+    },
+    "samples_per_mode": 30,
+    "native_over_pack": 0.7728409537411827,
+    "layout_over_pack": 0.9528430742748089,
+    "round_layout_over_pack": [
+      1.0272080229018261,
+      0.9918891899878652,
+      0.9004573875386224
+    ]
+  },
+  {
+    "K": 14336,
+    "M": 4096,
+    "weights": "stream",
+    "median_us": {
+      "native": 253.82850000000002,
+      "layout": 269.705,
+      "pack": 270.235
+    },
+    "samples_per_mode": 30,
+    "native_over_pack": 0.9392880270875349,
+    "layout_over_pack": 0.9980387440560992,
+    "round_layout_over_pack": [
+      1.0038791690999194,
+      1.021251049869506,
+      0.9693198955383088
+    ]
+  },
+  {
+    "K": 4096,
+    "M": 1024,
+    "weights": "hot",
+    "median_us": {
+      "native": 33.4675,
+      "layout": 35.4225,
+      "pack": 47.5535
+    },
+    "samples_per_mode": 30,
+    "native_over_pack": 0.7037862617893531,
+    "layout_over_pack": 0.7448978518931308,
+    "round_layout_over_pack": [
+      0.9721072423775129,
+      0.573081972116519,
+      0.6307442224496642
+    ]
+  },
+  {
+    "K": 4096,
+    "M": 1024,
+    "weights": "stream",
+    "median_us": {
+      "native": 38.0125,
+      "layout": 39.713,
+      "pack": 45.5035
+    },
+    "samples_per_mode": 30,
+    "native_over_pack": 0.8353753008010373,
+    "layout_over_pack": 0.8727460525014559,
+    "round_layout_over_pack": [
+      1.089971723548366,
+      0.6197126964598243,
+      0.7985077860293417
+    ]
+  }
+]

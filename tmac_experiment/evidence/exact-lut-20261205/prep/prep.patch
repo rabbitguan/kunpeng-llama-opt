@@ -1,0 +1,30 @@
+--- a/q8-backend.cpp
++++ b/q8-backend.cpp
+@@ -202,9 +202,24 @@
+         auto * workspace = reinterpret_cast<uint8_t *>((uintptr_t(params->wdata) + 63) & ~uintptr_t(63));
+         auto * local = workspace + size_t(rows) * rw + size_t(params->ith) * tw;
+         if (exact_lut(c)) {
+-            for (int row = params->ith; row < rows; row += params->nth) {
+-                const auto * x = reinterpret_cast<const float *>(static_cast<const uint8_t *>(activation->data) + size_t(row) * activation->nb[1]);
+-                q8_lut::prepare(k, x, reinterpret_cast<block_q8_0 *>(local), reinterpret_cast<q8_lut::group *>(workspace + size_t(row) * rw));
++            if (rows == 1) {
++                const int workers = std::min(params->nth, 8);
++                if (params->ith < workers) {
++                    const int groups = k / 32;
++                    const int first = groups * params->ith / workers;
++                    const int last = groups * (params->ith + 1) / workers;
++                    if (first < last) {
++                        const auto * x = static_cast<const float *>(activation->data);
++                        q8_lut::prepare((last - first) * 32, x + first * 32,
++                                        reinterpret_cast<block_q8_0 *>(local),
++                                        reinterpret_cast<q8_lut::group *>(workspace) + first);
++                    }
++                }
++            } else {
++                for (int row = params->ith; row < rows; row += params->nth) {
++                    const auto * x = reinterpret_cast<const float *>(static_cast<const uint8_t *>(activation->data) + size_t(row) * activation->nb[1]);
++                    q8_lut::prepare(k, x, reinterpret_cast<block_q8_0 *>(local), reinterpret_cast<q8_lut::group *>(workspace + size_t(row) * rw));
++                }
+             }
+             ggml_barrier(params->threadpool);
+             const auto * weights = static_cast<const uint8_t *>(weight->data) + aligned(ggml_nbytes(weight));

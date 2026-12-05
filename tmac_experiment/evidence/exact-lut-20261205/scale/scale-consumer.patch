@@ -1,0 +1,27 @@
+--- a/q8-lut.h
++++ b/q8-lut.h
+@@ -59,13 +59,13 @@
+     return vaddq_s16(lo, vshlq_n_s16(hi, 6));
+ }
+ 
+-static void tile(int k, int channels, const uint8_t * packed, const half * scales, const group * table, float * dst) {
++static void tile(int k, int channels, const uint8_t * packed, const group * table, float * dst) {
+     const uint8x16_t mask = vdupq_n_u8(15);
+     for (int col = 0; col < channels; col += 8) {
+         float32x4_t acc0 = vdupq_n_f32(0);
+         float32x4_t acc1 = vdupq_n_f32(0);
+         for (int g = 0; g < k / 32; ++g) {
+-            const auto * a = packed + ((col / 8) * (k / 32) + g) * 128;
++            const auto * a = packed + ((col / 8) * (k / 32) + g) * 144;
+             int16x8_t l[4] = {};
+             if (table[g].single) {
+                 for (int j = 0; j < 8; ++j) {
+@@ -104,7 +104,7 @@
+             dot = vaddq_s16(dot, vshlq_n_s16(b2, 2));
+             dot = vaddq_s16(dot, vshlq_n_s16(b3, 3));
+             dot = vaddq_s16(dot, vdupq_n_s16(table[g].bias));
+-            const auto sd = vld1q_f16(scales + g * channels + col);
++            const auto sd = vld1q_f16(reinterpret_cast<const half *>(a + 128));
+             const auto s0 = vmulq_n_f32(vcvt_f32_f16(vget_low_f16(sd)), table[g].scale);
+             const auto s1 = vmulq_n_f32(vcvt_high_f32_f16(sd), table[g].scale);
+             acc0 = vfmaq_f32(acc0, vcvtq_f32_s32(vmovl_s16(vget_low_s16(dot))), s0);

@@ -1,0 +1,20 @@
+--- a/q8-backend.cpp
++++ b/q8-backend.cpp
+@@ -100,6 +100,7 @@
+     const size_t k = t->ne[0], m = t->ne[1], kg = k / 4;
+     const size_t bm = c.bm, si = c.simd_n_in, so = c.simd_n_out, kf = c.kfactor;
+     const auto * raw = static_cast<const block_q4_0 *>(t->data);
++    const bool panel_major = exact_lut(c);
+     memset(weights, 0, m * k / 2);
+     for (size_t row = 0; row < m; ++row) {
+         for (size_t group = 0; group < kg; ++group) {
+@@ -119,7 +120,8 @@
+                 const size_t input = index / (2 * kg) % si;
+                 const size_t ki = index % kg;
+                 const size_t out = (((tile * (kg / kf) + ki / kf) * (bm / (2 * si)) + block) * kf + ki % kf) * si + input;
+-                weights[out] |= nibble << (pair * 4);
++                const size_t panel_out = (((tile * (bm / (2 * si)) + block) * (kg / kf) + ki / kf) * kf + ki % kf) * si + input;
++                weights[panel_major ? panel_out : out] |= nibble << (pair * 4);
+             }
+         }
+         for (size_t group = 0; group < k / 32; ++group) {
