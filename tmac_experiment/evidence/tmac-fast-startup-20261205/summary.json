@@ -1,0 +1,29 @@
+{
+  "protocol": "mmap model load and runtime weight packing, shared page cache; one-token smoke throughput excluded",
+  "results": {
+    "native": {
+      "samples_ms": [
+        1913.165438,
+        1426.926182,
+        1437.490547
+      ],
+      "median_ms": 1437.490547
+    },
+    "fast": {
+      "samples_ms": [
+        4613.040399,
+        4592.594127,
+        4537.740691
+      ],
+      "median_ms": 4592.594127
+    },
+    "generic": {
+      "samples_ms": [
+        169671.064961
+      ],
+      "median_ms": 169671.064961
+    }
+  },
+  "generic_over_fast": 36.944493736883615,
+  "fast_over_native": 3.1948690978070133
+}

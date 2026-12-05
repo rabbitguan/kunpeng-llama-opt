@@ -1,0 +1,9 @@
+# T-MAC direct packing model startup screen
+
+This verifies the offline packing change in bd2a919 with a real Llama-3-8B-Instruct Q4_0 GGUF. The generic and direct exact-LUT packers use the same internal panel layout and BM=256. They were relinked into the same llama-bench build. The native reference is the verified official c622f62 4x4 executable. GCC, the deployment ISA and CPU resources were held fixed. The run used 32 physical cores on NUMA 2 of cnkunpengb01, Crane job 39282, mmap and the shared system page cache. The timed field is the existing model_load_and_pack_ms. A single decode token with no warmup merely confirms that each binary can execute after startup. Do not use this diagnostic's token rate as a model performance result.
+
+Native startup samples in seconds were 1.913, 1.427 and 1.437. Direct T-MAC samples were 4.613, 4.593 and 4.538. The one generic T-MAC control was 169.671 s. The fast path median was 4.593 s, 36.9 times faster than the one generic control, and 3.19 times the native median. This is a warm/shared-cache startup diagnostic, without dropping caches. The generic control was deliberately run once to limit time.
+
+The direct packer was also verified in the full existing 32-core fixed-input model correctness harness. FA off and FA on had 19 passing steps each, including continuous decode and history1024, with all logits snapshots byte-for-byte identical to same-thread native. The logs show 224 actual T-MAC packed tensors for each FA setting and the exact Q8-LUT consumer. The model correctness thresholds and GGUF format remain fixed. The comparison does not establish a throughput improvement.
+
+No full or model performance suite ran. Replay from a new sibling results directory using link.py, startup.sh, summarize.py and gate.py, with prior lut-layout-screen and lut-pack-screen compiled artifacts present. The server archive includes timing logs, raw logits and checksums.
