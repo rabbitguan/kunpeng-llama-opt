@@ -2,6 +2,8 @@
 
 ## Kunpeng regeneration and AutoTVM
 
+For a new server-side agent, read the research context and current blockers in [HANDOFF.md](HANDOFF.md) first.
+
 The pinned TVM/AutoTVM retuning workflow, environment preparation, N=8 integration, and server smoke/small/full commands are documented in [RETUNE.md](RETUNE.md). The existing entry also accepts `python3 tools/kunpeng_tmac_latest.py retune --help`. New server tuning and model results remain pending until those commands run on the target CPU.
 
 ## Fused consumer for the current llama.cpp integration
