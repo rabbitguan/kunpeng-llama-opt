@@ -1,0 +1,8 @@
+43aad60fb82e9173765f3ae9e7b956f43a3e87b4590c74fc49de7352fb6ed920  results/tmac-kunpeng-20261205-39282/quant-screen/quant-operator
+33c498ac1070b2873a8ff26296f6b90df78968f5116f7032ff7fa04f2ec6f38f  results/tmac-kunpeng-20261205-39282/quant-screen/quant-logits
+883e0b8a2cc27981faeef4d29ecc3e57a241cf3f9fec941205720e58a5b92be2  results/tmac-kunpeng-20261205-39282/quant-screen/quant-bench
+3a3cc8e2f92abd2df961e9e7b409ec94ea0c9de2533759e4b4c9c291f6948974  results/tmac-kunpeng-20261205-39282/quant-screen/quant-repack.o
+0fb32f5559f2c2d795fadaabcbfd75af9be359b6355f542849933ce7a5fd39ca  results/tmac-kunpeng-20261205-39282/quant-screen/quant.patch
+1fa492a4a160f2c1bfd64c7290846bc4e90cd1f45e23239c35cdae807c8ca66f  results/tmac-kunpeng-20261205-39282/numerics-4x4/native-operator
+41faab3600dd3267b98aaf55c9c124334536a2a36be9a6b3c828290ba7ac8090  results/tmac-kunpeng-20261205-39282/numerics-4x4/native-logits
+2dcd83dc849d4a7970a7fa8e5903a0ba88cca8c2abc16eba5f44963cb4a79888  results/tmac-kunpeng-20261205-39282/numerics-4x4/native-bench
