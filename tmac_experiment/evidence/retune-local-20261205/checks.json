@@ -1,0 +1,18 @@
+{
+  "date": "2026-12-05",
+  "scope": "local verification only",
+  "tests": {
+    "command": "python3 -m unittest discover -s tmac_experiment/tests -v",
+    "total": 100,
+    "passed": 93,
+    "skipped": 7,
+    "failed": 0
+  },
+  "cli_help": "passed for latest.py retune and environment.py",
+  "prior_local_cpp_checks": "Apple ARM64 compilation, batch ABI fixture and isolated GCC15 checks were performed earlier in this task; original /private/tmp logs are no longer present",
+  "server_autotvm": "not_run",
+  "server_gcc10": "not_run",
+  "server_generated_N8": "not_run",
+  "server_model_validation": "not_run",
+  "performance_comparisons": []
+}

@@ -1,5 +1,9 @@
 # Kunpeng T-MAC baseline experiment
 
+## Kunpeng regeneration and AutoTVM
+
+The pinned TVM/AutoTVM retuning workflow, environment preparation, N=8 integration, and server smoke/small/full commands are documented in [RETUNE.md](RETUNE.md). The existing entry also accepts `python3 tools/kunpeng_tmac_latest.py retune --help`. New server tuning and model results remain pending until those commands run on the target CPU.
+
 ## Fused consumer for the current llama.cpp integration
 
 Add `--fused --numa-node 2` to `tools/kunpeng_tmac_diagnose.py` with the completed c622f62 run and a new output directory. This builds the revised consumer and validates it against the original frozen kernel before timing the modified operator. `fused-comparison.json` reports the current native, original T-MAC and modified durations from the same allocation. Full outputs must be byte-identical at 1/16/32 threads and 1/7/32 input rows. The backend source, header, diff and available object disassembly are archived. No server downloads or kernel generation are needed.

@@ -1,0 +1,5 @@
+{
+  "baseline": "$HOME/llama-ab/baseline-llama-4x4-isa",
+  "frozen_run": "$HOME/kunpeng-llama-opt/results/tmac_latest_20261122_191535",
+  "numa_node": 2
+}

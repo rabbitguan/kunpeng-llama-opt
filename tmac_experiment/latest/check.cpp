@@ -24,7 +24,7 @@ static void require(bool ok, const char * message) {
 int main(int argc, char ** argv) {
     try {
         const bool benchmark = argc >= 2 && (!strcmp(argv[1], "--bench-tmac") || !strcmp(argv[1], "--bench-native"));
-        require(argc == 1 || (benchmark && (argc <= 5 || argc == 7 || argc == 8)), "usage: tmac-latest-check [--bench-tmac|--bench-native [1|16|32 [OUTPUT [1024|4096 | --shape K M [--stream-weights]]]]]");
+        require(argc == 1 || (benchmark && (argc <= 5 || argc == 7 || argc == 8)), "usage: tmac-latest-check [--bench-tmac|--bench-native [1|16|32 [OUTPUT [1024|4096 | --shape K M [--stream-weights|--nine-weights]]]]]");
         if (argc == 5) require(!strcmp(argv[4], "1024") || !strcmp(argv[4], "4096"), "invalid output dimension");
         if (argc >= 7) {
             const bool supported = (!strcmp(argv[5], "4096") && (!strcmp(argv[6], "1024") || !strcmp(argv[6], "4096") || !strcmp(argv[6], "14336"))) ||
@@ -32,7 +32,8 @@ int main(int argc, char ** argv) {
             require(!strcmp(argv[4], "--shape") && supported, "unsupported model matrix shape");
         }
         const bool stream_weights = argc == 8;
-        if (stream_weights) require(!strcmp(argv[7], "--stream-weights"), "invalid working-set option");
+        const bool nine_weights = stream_weights && !strcmp(argv[7], "--nine-weights");
+        if (stream_weights) require(nine_weights || !strcmp(argv[7], "--stream-weights"), "invalid working-set option");
         int selected_threads = 0;
         if (argc >= 3) {
             require(!strcmp(argv[2], "1") || !strcmp(argv[2], "16") || !strcmp(argv[2], "32"), "invalid thread count");
@@ -44,6 +45,7 @@ int main(int argc, char ** argv) {
             require(output_file.good(), "cannot open operator output file");
         }
         const bool native = benchmark && !strcmp(argv[1], "--bench-native");
+        const double nmse_limit = std::getenv("TMAC_STRICT_LUT_NMSE") ? 0.0005 : 0.001;
         const char * buffer_name = native ? "CPU_REPACK" : "CPU_TMAC";
         ggml_backend_t cpu = ggml_backend_cpu_init();
         using extra_fn = ggml_backend_buffer_type_t * (*)(ggml_backend_dev_t);
@@ -60,7 +62,7 @@ int main(int argc, char ** argv) {
         const int k = argc >= 7 ? std::atoi(argv[5]) : 4096;
         const int m = argc >= 7 ? std::atoi(argv[6]) : argc == 5 ? std::atoi(argv[4]) : 4096;
         const size_t weight_bytes = ggml_row_size(GGML_TYPE_Q4_0, k) * size_t(m);
-        const int copies = stream_weights ? int(((size_t(256) << 20) + weight_bytes - 1) / weight_bytes) : 1;
+        const int copies = nine_weights ? 9 : stream_weights ? int(((size_t(256) << 20) + weight_bytes - 1) / weight_bytes) : 1;
         require(copies >= 1 && copies <= 128, "weight working set is too large");
         auto * wc = ggml_init({ggml_tensor_overhead() * (copies + 1), nullptr, true});
         require(wc != nullptr, "weight context failed");
@@ -82,6 +84,7 @@ int main(int argc, char ** argv) {
                 raw[block * 18 + 2 + j] = uint8_t(random());
             }
         }
+        const auto setup_start = std::chrono::steady_clock::now();
         for (auto * weight : weights) {
             ggml_backend_tensor_set(weight, raw.data(), 0, raw.size());
             if (!native) {
@@ -90,8 +93,12 @@ int main(int argc, char ** argv) {
                 require(readback == raw, "raw weight readback changed");
             }
         }
-        for (int rows : {1, 7, 32}) {
-            if (stream_weights && rows != 1) continue;
+        const double setup_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - setup_start).count();
+        std::fprintf(stderr, "operator: offline_weight_upload_pack_verify_ms=%.6f allocated_weight_buffer_bytes=%zu\n", setup_ms, ggml_backend_buffer_get_size(wb));
+        const bool multirow_checks = std::getenv("TMAC_CHECK_MULTIROW") != nullptr;
+        const std::vector<int> counts = multirow_checks ? std::vector<int>{1, 7, 8, 9, 32} : std::vector<int>{1, 7, 32};
+        for (int rows : counts) {
+            if (stream_weights && rows != 1 && (!multirow_checks || rows != 8)) continue;
             auto * ctx = ggml_init({ggml_tensor_overhead() * 8 + ggml_graph_overhead(), nullptr, true});
             require(ctx != nullptr, "graph context failed");
             auto * x = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, k, rows);
@@ -147,7 +154,7 @@ int main(int argc, char ** argv) {
                     norm += double(expected[i]) * expected[i];
                     max_abs = std::fmax(max_abs, std::fabs(delta));
                 }
-                require(norm > 0 && error / norm <= 0.001 && max_abs <= 1.0, "independent Q4_0 reference mismatch");
+                require(norm > 0 && error / norm <= nmse_limit && max_abs <= 1.0, "independent Q4_0 reference mismatch");
                 if (threads == 1) {
                     single = result;
                 } else {
@@ -171,6 +178,12 @@ int main(int argc, char ** argv) {
                     }
                 }
                 if (benchmark) {
+                    const bool trace = std::getenv("TMAC_TRACE_DISPATCH") != nullptr;
+                    const bool guard = std::getenv("TMAC_GUARD_OUTPUT") != nullptr;
+#if !defined(_WIN32)
+                    if (trace) unsetenv("TMAC_TRACE_DISPATCH");
+                    if (guard) unsetenv("TMAC_GUARD_OUTPUT");
+#endif
                     for (int mode = 0; mode < (stream_weights ? 2 : 1); ++mode) {
                         const int active_copies = mode == 1 ? copies : 1;
                         std::vector<double> samples;
@@ -189,6 +202,10 @@ int main(int argc, char ** argv) {
                         for (size_t i = 0; i < samples.size(); ++i) std::printf("%s%.6f", i ? "," : "", samples[i]);
                         std::printf("],\"status\":\"pass\"}\n");
                     }
+#if !defined(_WIN32)
+                    if (trace) setenv("TMAC_TRACE_DISPATCH", "1", 1);
+                    if (guard) setenv("TMAC_GUARD_OUTPUT", "1", 1);
+#endif
                 } else {
                     std::printf("{\"rows\":%d,\"threads\":%d,\"nmse\":%.9g,\"max_abs\":%.9g,\"status\":\"pass\"}\n", rows, threads, error / norm, max_abs);
                 }

@@ -62,7 +62,7 @@
 +ggml_backend_buffer_type_t ggml_backend_cpu_tmac_buffer_type();
 --- /dev/null
 +++ b/ggml/src/ggml-cpu/tmac/tmac.cpp
-@@ -0,0 +1,371 @@
+@@ -0,0 +1,439 @@
 +#include "tmac.h"
 +#include "traits.h"
 +#include "ggml-cpu.h"
@@ -75,6 +75,7 @@
 +
 +#include <atomic>
 +#include <climits>
++#include <chrono>
 +#include <cstring>
 +#include <cstdlib>
 +#include <memory>
@@ -84,6 +85,9 @@
 +namespace {
 +struct config {
 +    int bm, simd_n_in, simd_n_out, kfactor, group_size, lut_scales_size, scales_size, n_tile_num;
++#if defined(GGML_TMAC_MULTIROW)
++    int kernel_n = 1;
++#endif
 +};
 +using half = __fp16;
 +
@@ -124,7 +128,7 @@
 +        GGML_ASSERT(value >= 0 && value <= INT_MAX);
 +        return int(value);
 +    };
-+    const config c = {field("bm"), field("simd_n_in"), field("simd_n_out"), field("kfactor"),
++    config c = {field("bm"), field("simd_n_in"), field("simd_n_out"), field("kfactor"),
 +                      field("group_size"), field("lut_scales_size"), field("scales_size"), field("n_tile_num")};
 +    if (!c.bm) {
 +        return {};
@@ -137,6 +141,16 @@
 +    GGML_ASSERT(c.bm % (2 * c.simd_n_in) == 0 && c.bm % (4 * c.simd_n_out) == 0);
 +    GGML_ASSERT(t->ne[0] % (4 * c.kfactor) == 0 && (4 * t->ne[1]) % c.bm == 0);
 +    GGML_ASSERT(c.n_tile_num == 4 * t->ne[1] / c.bm);
++#if defined(GGML_TMAC_MULTIROW)
++    const std::string multi = section.substr(0, section.size() - 5) + "n8_b4";
++    if (reader.GetInteger(multi, "bm", 0)) {
++        for (const char * key : {"bm", "simd_n_in", "simd_n_out", "kfactor", "group_size", "scales_size", "n_tile_num"}) {
++            GGML_ASSERT(reader.GetInteger(multi, key, -1) == reader.GetInteger(section, key, -2));
++        }
++        GGML_ASSERT(reader.GetInteger(multi, "lut_scales_size", 0) == 8 * c.lut_scales_size);
++        c.kernel_n = 8;
++    }
++#endif
 +    return c;
 +}
 +
@@ -211,7 +225,11 @@
 +    }
 +
 +    size_t thread_workspace(const ggml_tensor * op) const {
++#if defined(GGML_TMAC_MULTIROW)
++        return aligned(size_t(op->src[0]->ne[0]) * sizeof(half)) + aligned(size_t(c.kernel_n) * (c.bm / 4) * sizeof(half)) + 64;
++#else
 +        return aligned(size_t(op->src[0]->ne[0]) * sizeof(half)) + aligned(size_t(c.bm / 4) * sizeof(half));
++#endif
 +    }
 +
 +    bool work_size(int n_threads, const ggml_tensor * op, size_t & size) override {
@@ -258,6 +276,18 @@
 +            }
 +        }
 +#endif
++#if defined(GGML_TMAC_MULTIROW)
++        // Separate row-major arrays match the generated GEMM placeholders.
++        auto * all_scales = workspace + size_t(rows) * k * 4;
++        auto * all_biases = all_scales + size_t(rows) * c.lut_scales_size * sizeof(half);
++        for (int row = params->ith; row < rows; row += params->nth) {
++            const auto * src = reinterpret_cast<const float *>(static_cast<const uint8_t *>(activation->data) + size_t(row) * activation->nb[1]);
++            ggml_fp32_to_fp16_row(src, reinterpret_cast<ggml_fp16_t *>(input), k);
++            GGML_ASSERT(preprocessor_int8(m * 4, k, 1, 4, input,
++                        all_scales + size_t(row) * c.lut_scales_size * sizeof(half),
++                        all_biases + size_t(row) * c.lut_scales_size * sizeof(half), workspace + size_t(row) * k * 4) == 0);
++        }
++#else
 +        if (!fused) {
 +            for (int row = params->ith; row < rows; row += params->nth) {
 +                const auto * src = reinterpret_cast<const float *>(static_cast<const uint8_t *>(activation->data) + size_t(row) * activation->nb[1]);
@@ -268,6 +298,7 @@
 +                GGML_ASSERT(preprocessor_int8(m * 4, k, 1, 4, input, scale, bias, lut) == 0);
 +            }
 +        }
++#endif
 +        ggml_barrier(params->threadpool);
 +        auto * weights = static_cast<uint8_t *>(weight->data) + aligned(ggml_nbytes(weight));
 +        auto * scales = weights + aligned(size_t(m) * k / 2);
@@ -313,6 +344,37 @@
 +            }
 +        }
 +#endif
++#if defined(GGML_TMAC_MULTIROW)
++        const int full_blocks = rows / c.kernel_n;
++        const int tail = rows % c.kernel_n;
++        const int blocks = full_blocks + tail;
++        const bool guard_output = std::getenv("TMAC_GUARD_OUTPUT") != nullptr;
++        for (int64_t task = params->ith; task < int64_t(blocks) * c.n_tile_num; task += params->nth) {
++            const int block = int(task / c.n_tile_num), tile = int(task % c.n_tile_num);
++            const int count = block < full_blocks ? c.kernel_n : 1;
++            const size_t output_bytes = size_t(count) * (c.bm / 4) * sizeof(half);
++            const int row = block < full_blocks ? block * c.kernel_n : full_blocks * c.kernel_n + block - full_blocks;
++            if (guard_output) memset(reinterpret_cast<uint8_t *>(output) + output_bytes, 0xa5, 64);
++            GGML_ASSERT(qgemm_lut_int8(c.bm, k, count, 4, weights + size_t(tile) * weight_stride,
++                        workspace + size_t(row) * k * 4, scales + size_t(tile) * scale_stride,
++                        all_scales + size_t(row) * c.lut_scales_size * sizeof(half),
++                        all_biases + size_t(row) * c.lut_scales_size * sizeof(half), output) == 0);
++            if (guard_output) {
++                for (size_t i = 0; i < 64; ++i) {
++                    GGML_ASSERT(reinterpret_cast<const uint8_t *>(output)[output_bytes + i] == 0xa5);
++                }
++            }
++            for (int n = 0; n < count; ++n) {
++                auto * dst = reinterpret_cast<float *>(static_cast<uint8_t *>(op->data) + size_t(row + n) * op->nb[1]) + tile * (c.bm / 4);
++                ggml_fp16_to_fp32_row(reinterpret_cast<const ggml_fp16_t *>(output) + n * (c.bm / 4), dst, c.bm / 4);
++            }
++        }
++        if (params->ith == 0 && std::getenv("TMAC_TRACE_DISPATCH")) {
++            GGML_LOG_INFO("tmac: dispatch tensor=%s rows=%d kernel_N=%d hits=%d tail_N1_hits=%d fallback=%s threads=%d layout=shared_bm_kfactor_v1\n",
++                          weight->name, rows, c.kernel_n, full_blocks * c.n_tile_num, tail * c.n_tile_num,
++                          c.kernel_n == 1 ? "missing_N8" : tail ? "row_tail" : "none", params->nth);
++        }
++#else
 +        if (!fused) {
 +            for (int64_t task = params->ith; task < int64_t(rows) * c.n_tile_num; task += params->nth) {
 +                const size_t row = task / c.n_tile_num, tile = task % c.n_tile_num;
@@ -325,6 +387,7 @@
 +                ggml_fp16_to_fp32_row(reinterpret_cast<const ggml_fp16_t *>(output), dst, c.bm / 4);
 +            }
 +        }
++#endif
 +        if (params->ith == 0) {
 +            const unsigned phase = rows == 1 ? 1 : 2;
 +            if (!(logged.fetch_or(phase) & phase)) {
@@ -371,7 +434,12 @@
 +    auto * traits = static_cast<tensor_traits *>(t->extra);
 +    auto * weights = static_cast<uint8_t *>(t->data) + aligned(size);
 +    auto * scales = reinterpret_cast<half *>(weights + aligned(size_t(t->ne[0]) * t->ne[1] / 2));
++    const auto start = std::chrono::steady_clock::now();
 +    pack(t, traits->c, weights, scales);
++    if (std::getenv("TMAC_TRACE_PACK")) {
++        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
++        GGML_LOG_INFO("tmac: pack_cost tensor=%s elapsed_ms=%.6f\n", t->name, ms);
++    }
 +    GGML_LOG_INFO("tmac: packed tensor=%s K=%lld M=%lld tiles=%d\n", t->name,
 +                  (long long) t->ne[0], (long long) t->ne[1], traits->c.n_tile_num);
 +}

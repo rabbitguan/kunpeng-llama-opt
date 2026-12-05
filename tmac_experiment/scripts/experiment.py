@@ -275,7 +275,8 @@ def prepare_submodules(config, recorder, source):
 
 
 def apply_patch(recorder, source):
-    for patch in sorted((EXPERIMENT_DIR / "patches").glob("*.patch")):
+    for name in ("0001-kunpeng-device.patch", "0002-selective-submodules.patch"):
+        patch = EXPERIMENT_DIR / "patches" / name
         reverse = subprocess.run(["git", "apply", "--reverse", "--check", str(patch)], cwd=source, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         if reverse.returncode == 0:
             recorder.log("adaptation patch {} is already applied".format(patch.name))

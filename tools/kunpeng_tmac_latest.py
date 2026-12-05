@@ -445,6 +445,10 @@ def execute(args):
 
 
 def main():
+    if len(sys.argv) > 1 and sys.argv[1] == "retune":
+        import kunpeng_tmac_retune
+        sys.argv.pop(1)
+        return kunpeng_tmac_retune.main()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline", required=True, type=Path, help="completed official c622f62 Q4_0 baseline directory")
     parser.add_argument("--tmac-baseline", required=True, type=Path, help="successful original basic_baseline directory")
