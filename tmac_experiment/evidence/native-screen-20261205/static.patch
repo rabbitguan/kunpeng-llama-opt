@@ -1,0 +1,21 @@
+--- a/ggml/src/ggml-cpu/repack.cpp
++++ b/ggml/src/ggml-cpu/repack.cpp
+@@ -4705,6 +4705,18 @@
+             }
+         }
+ 
++        if (NB_COLS == 4 && INTER_SIZE == 4 && PARAM_TYPE == GGML_TYPE_Q8_0 &&
++                src0->type == GGML_TYPE_Q4_0 && ne10 == 14336 && ne01 == 4096 && ne11 == 1 && ne12 == 1) {
++            const int64_t panels = ne01 / NB_COLS;
++            const int64_t first = (panels * ith / nth) * NB_COLS;
++            const int64_t last = (panels * (ith + 1) / nth) * NB_COLS;
++            ggml_barrier(params->threadpool);
++            if (first < last) {
++                forward_mul_mat_one_chunk(params, dst, first, last, 0, 1);
++            }
++            return;
++        }
++
+         // disable for NUMA
+         const bool disable_chunking = ggml_is_numa();
+ 

@@ -1,0 +1,4 @@
+454034d027463cb2fa09fb50df77187cbb8e34e3bde8a3191e66480e361cd0df  results/tmac-kunpeng-20261205-39282/static-screen/static-operator
+8f96ee523f60624b6edc366111aba7f2e7d515930b706283e72b13ac0a320bed  results/tmac-kunpeng-20261205-39282/static-screen/static-repack.o
+64dc855192deeaf26e4b5f4a6933b668bd4cc74f1b57b99f6572e7b793ce3c4c  results/tmac-kunpeng-20261205-39282/static-screen/static.patch
+1fa492a4a160f2c1bfd64c7290846bc4e90cd1f45e23239c35cdae807c8ca66f  results/tmac-kunpeng-20261205-39282/numerics-4x4/native-operator
