@@ -1,0 +1,14 @@
+--- a/dispatch
++++ b/dispatch
+@@ -278,8 +278,10 @@
+                 }
+                 const auto * packed = weights + tile * (channels / 8) * (k / 32) * 144;
+                 if (pair_consumer) {
++                    static const bool specialize_pairs = std::getenv("TMAC_EXACT_N8_SPECIALIZED") != nullptr;
++                    const auto consume = specialize_pairs ? q8_lut::tile_pair_specialized : q8_lut::tile_pair;
+                     for (int i = 0; i < 8; i += 2) {
+-                        q8_lut::tile_pair(k, channels, packed, tables + i, outputs + i);
++                        consume(k, channels, packed, tables + i, outputs + i);
+                     }
+                 } else {
+                     q8_lut::tile8(k, channels, packed, tables, outputs);

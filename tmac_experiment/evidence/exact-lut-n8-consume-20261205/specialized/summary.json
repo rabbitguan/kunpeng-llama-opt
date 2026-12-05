@@ -1,0 +1,40 @@
+{
+  "timings": [
+    {
+      "rows": 8,
+      "weights": "hot",
+      "median_us": {
+        "native": 291.23699999999997,
+        "pair": 1047.9070000000002,
+        "specialized": 1018.3199999999999
+      },
+      "samples_per_mode": 30,
+      "native_over_specialized": 0.28599752533584727,
+      "pair_over_specialized": 1.0290547175740437,
+      "round_native_over_specialized": [
+        0.28997992343348655,
+        0.2873872844216036,
+        0.28072358127303265
+      ]
+    },
+    {
+      "rows": 8,
+      "weights": "stream",
+      "median_us": {
+        "native": 395.374,
+        "pair": 1060.153,
+        "specialized": 1050.7775000000001
+      },
+      "samples_per_mode": 30,
+      "native_over_specialized": 0.3762680491350452,
+      "pair_over_specialized": 1.0089224407641006,
+      "round_native_over_specialized": [
+        0.3798512983703425,
+        0.38245707732851525,
+        0.36991166425536715
+      ]
+    }
+  ],
+  "specialized_vs_native_nmse": 0.0,
+  "specialized_vs_native_max_abs": 0.0
+}

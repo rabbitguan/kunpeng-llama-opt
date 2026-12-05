@@ -1,0 +1,35 @@
+--- a/dispatch
++++ b/dispatch
+@@ -265,6 +265,7 @@
+             const auto * weights = static_cast<const uint8_t *>(weight->data) + aligned(ggml_nbytes(weight));
+             const int channels = c.bm / 4;
+             static const bool reuse = std::getenv("TMAC_EXACT_N8_REUSE") != nullptr;
++            static const bool pair_consumer = std::getenv("TMAC_EXACT_N8_PAIRS") != nullptr;
+             const int full_rows = reuse ? rows / 8 * 8 : 0;
+             const int64_t batches = int64_t(full_rows / 8) * c.n_tile_num;
+             for (int64_t task = params->ith; task < batches; task += params->nth) {
+@@ -275,7 +276,14 @@
+                     tables[i] = reinterpret_cast<const q8_lut::group *>(workspace + (first+i) * rw);
+                     outputs[i] = reinterpret_cast<float *>(static_cast<uint8_t *>(op->data) + (first+i) * op->nb[1]) + tile * channels;
+                 }
+-                q8_lut::tile8(k, channels, weights + tile * (channels / 8) * (k / 32) * 144, tables, outputs);
++                const auto * packed = weights + tile * (channels / 8) * (k / 32) * 144;
++                if (pair_consumer) {
++                    for (int i = 0; i < 8; i += 2) {
++                        q8_lut::tile_pair(k, channels, packed, tables + i, outputs + i);
++                    }
++                } else {
++                    q8_lut::tile8(k, channels, packed, tables, outputs);
++                }
+             }
+             static const bool contiguous = std::getenv("TMAC_EXACT_CONTIGUOUS") != nullptr;
+             const int64_t tasks = int64_t(rows - full_rows) * c.n_tile_num;
+@@ -291,7 +299,7 @@
+             }
+             if (params->ith == 0 && !logged.fetch_or(1)) {
+                 GGML_LOG_INFO("tmac: compute tensor=%s rows=%d threads=%d kernel_N=%d consumer=q8_lut\n",
+-                              weight->name, rows, params->nth, full_rows ? 8 : 1);
++                              weight->name, rows, params->nth, full_rows ? (pair_consumer ? 2 : 8) : 1);
+             }
+             return true;
+         }

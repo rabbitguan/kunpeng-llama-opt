@@ -1,0 +1,72 @@
+--- a/kernel
++++ b/kernel
+@@ -253,4 +253,68 @@
+         }
+     }
+ }
+-}
++
++static inline void accumulate_lookup(int16x8_t (&sum)[4], const int8_t * table,
++                                     uint8x16_t lo, uint8x16_t hi) {
++    const auto lut = vld1q_s8(table);
++    const auto low = vqtbl1q_s8(lut, lo);
++    const auto high = vqtbl1q_s8(lut, hi);
++    sum[0] = vaddw_s8(sum[0], vget_low_s8(low));
++    sum[1] = vaddw_high_s8(sum[1], low);
++    sum[2] = vaddw_s8(sum[2], vget_low_s8(high));
++    sum[3] = vaddw_high_s8(sum[3], high);
++}
++
++template<bool Wide0, bool Wide1>
++static inline void pair_sums(const uint8_t * a, const group & t0, const group & t1, int16x8_t (&sum)[2][4]) {
++    int16x8_t high0[4] = {}, high1[4] = {};
++    const auto mask = vdupq_n_u8(15);
++    for (int j = 0; j < 8; ++j) {
++        const auto weights = vld1q_u8(a + j*16);
++        const auto lo = vandq_u8(weights, mask);
++        const auto hi = vshrq_n_u8(weights, 4);
++        accumulate_lookup(sum[0], t0.lo[j], lo, hi);
++        accumulate_lookup(sum[1], t1.lo[j], lo, hi);
++        if constexpr (Wide0) accumulate_lookup(high0, t0.hi[j], lo, hi);
++        if constexpr (Wide1) accumulate_lookup(high1, t1.hi[j], lo, hi);
++    }
++    for (int j = 0; j < 4; ++j) {
++        if constexpr (Wide0) sum[0][j] = join(sum[0][j], high0[j]);
++        if constexpr (Wide1) sum[1][j] = join(sum[1][j], high1[j]);
++    }
++}
++static void tile_pair_specialized(int k, int channels, const uint8_t * packed,
++                      const group * const tables[2], float * const dst[2]) {
++    for (int col = 0; col < channels; col += 8) {
++        float32x4_t acc0[2] = {}, acc1[2] = {};
++        for (int g = 0; g < k / 32; ++g) {
++            const auto * a = packed + ((col / 8) * (k / 32) + g) * 144;
++            int16x8_t lo[2][4] = {};
++            const auto & t0 = tables[0][g], & t1 = tables[1][g];
++            if (t0.single) {
++                if (t1.single) pair_sums<false, false>(a, t0, t1, lo);
++                else           pair_sums<false, true >(a, t0, t1, lo);
++            } else {
++                if (t1.single) pair_sums<true, false>(a, t0, t1, lo);
++                else           pair_sums<true, true >(a, t0, t1, lo);
++            }
++            const auto sd = vld1q_f16(reinterpret_cast<const half *>(a + 128));
++            const auto s0 = vcvt_f32_f16(vget_low_f16(sd));
++            const auto s1 = vcvt_high_f32_f16(sd);
++            for (int row = 0; row < 2; ++row) {
++                const auto & t = tables[row][g];
++                auto dot = vaddq_s16(lo[row][0], vshlq_n_s16(lo[row][1], 1));
++                dot = vaddq_s16(dot, vshlq_n_s16(lo[row][2], 2));
++                dot = vaddq_s16(dot, vshlq_n_s16(lo[row][3], 3));
++                dot = vaddq_s16(dot, vdupq_n_s16(t.bias));
++                acc0[row] = vfmaq_f32(acc0[row], vcvtq_f32_s32(vmovl_s16(vget_low_s16(dot))), vmulq_n_f32(s0, t.scale));
++                acc1[row] = vfmaq_f32(acc1[row], vcvtq_f32_s32(vmovl_high_s16(dot)), vmulq_n_f32(s1, t.scale));
++            }
++        }
++        for (int row = 0; row < 2; ++row) {
++            vst1q_f32(dst[row] + col, acc0[row]);
++            vst1q_f32(dst[row] + col + 4, acc1[row]);
++        }
++    }
++}
++}
