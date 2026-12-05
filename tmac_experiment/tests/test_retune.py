@@ -1,6 +1,7 @@
 import argparse
 import array
 import json
+import os
 from pathlib import Path
 import struct
 import subprocess
@@ -19,6 +20,25 @@ import kunpeng_tmac_environment as environment
 
 
 class RetuneTest(unittest.TestCase):
+    def test_source_patch_is_applied_to_snapshot_inside_git_checkout(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            subprocess.run(['git', 'init', '--quiet', root], check=True)
+            tree = root / 'results' / 'snapshot'
+            tree.mkdir(parents=True)
+            source = tree / 'selector.cpp'
+            source.write_text('auto selector = 8;\n')
+            patch = root / 'selector.patch'
+            patch.write_text(
+                '--- a/selector.cpp\n'
+                '+++ b/selector.cpp\n'
+                '@@ -1 +1 @@\n'
+                '-auto selector = 8;\n'
+                '+auto selector = 4;\n'
+            )
+            retune.apply_source_patch(tree, patch, root / 'patch.log', os.environ)
+            self.assertEqual(source.read_text(), 'auto selector = 4;\n')
+
     def test_cli_preserves_virtual_environment_python_and_its_prefix(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

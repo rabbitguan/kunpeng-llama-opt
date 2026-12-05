@@ -79,6 +79,12 @@ def instrument_load(tree):
         path.write_text(source.replace(anchor, replacement))
 
 
+def apply_source_patch(tree, patch, log, env):
+    patch_env = dict(env, GIT_CEILING_DIRECTORIES=str(tree.parent.resolve()))
+    latest.run(['git', 'apply', patch], log, cwd=tree, env=patch_env)
+    latest.run(['git', 'apply', '--reverse', '--check', patch], log, cwd=tree, env=patch_env)
+
+
 def version(command, env=None):
     return subprocess.check_output([str(value) for value in command], env=env).decode('utf-8', errors='replace').strip()
 
@@ -420,9 +426,9 @@ def execute(args):
             tree.mkdir()
             latest.run(['tar', '-xf', archive, '-C', tree], out / 'archive.log')
             if original.get('upstream_selector_modified'):
-                latest.run(['git', 'apply', args.baseline / 'q4-4x4.patch'], out / 'archive.log', cwd=tree)
+                apply_source_patch(tree, args.baseline / 'q4-4x4.patch', out / 'archive.log', env)
             if name == 'tmac':
-                latest.run(['git', 'apply', latest.PATCH], out / 'archive.log', cwd=tree)
+                apply_source_patch(tree, latest.PATCH, out / 'archive.log', env)
             instrument_load(tree)
             write(stamp, {'hashes': files_hashes(tree, ['**/*'])})
         for relative, checksum in read(stamp)['hashes'].items():
